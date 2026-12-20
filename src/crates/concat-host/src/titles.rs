@@ -565,6 +565,8 @@ impl Titles {
         }
         let mut out = Vec::new();
         let mut complete = true;
+        // The words each caption's KTV ball lands on, caption by caption.
+        let mut balls: Vec<(ItemId, BallRun)> = Vec::new();
         // A word drawn alone over its caption is a second picture on the
         // caption's lane at once, and a lane draws one picture at a time:
         // it goes on a lane of its own above every lane, in the order of
@@ -706,6 +708,38 @@ impl Titles {
                 ..ExportClip::blank(ClipKind::Image, base.start, base.duration, index)
             };
             let item_seconds = whole.duration;
+            if let (Some(word), Some(text)) = (word, painting.text())
+                && word.layer != Layer::Without
+                && let Some(ball) = text.word_looks.as_ref().and_then(|looks| looks.ball.as_ref())
+                && let Some(focus) = art.focus
+            {
+                let (fw, fh) = (f64::from(width), f64::from(height));
+                let (cw, ch) = (f64::from(art.canvas.0), f64::from(art.canvas.1));
+                let scale = whole.scale;
+                let stop = crate::ktv_ball::Stop {
+                    said: word.said,
+                    x: whole.offset_x * fw
+                        + scale * (f64::from(focus.x) + f64::from(focus.width) / 2.0 - cw / 2.0),
+                    y: whole.offset_y * fh
+                        + scale * (f64::from(focus.y) + f64::from(focus.height) / 2.0 - ch / 2.0),
+                    tall: scale * f64::from(focus.height),
+                };
+                match balls.last_mut() {
+                    Some((last, run)) if *last == id => {
+                        if run.stops.last().is_none_or(|s| s.said < stop.said) {
+                            run.stops.push(stop);
+                        }
+                    }
+                    _ => balls.push((
+                        id,
+                        BallRun {
+                            ball: ball.clone(),
+                            stops: vec![stop],
+                            whole: whole.clone(),
+                        },
+                    )),
+                }
+            }
             out.push(TitleClip {
                 clip_id: id,
                 // A word's painting plays its share of the title's time,
@@ -739,7 +773,71 @@ impl Titles {
                 held,
             });
         }
+        for (id, run) in balls {
+            if let Some(clip) = self.ball_clip(&run, width, height, 2 * lanes.max(1)) {
+                out.push(TitleClip {
+                    clip_id: id,
+                    clip,
+                    block: (0, 0),
+                    offset: (0, 0),
+                    held: None,
+                });
+            }
+        }
         Some((out, complete))
+    }
+
+    /// The picture clip of one caption's KTV ball: the prepared picture,
+    /// sized off the words, on a lane above the captions and their words,
+    /// keyed along the words as each is said, coming and going as its
+    /// caption does.
+    fn ball_clip(&self, run: &BallRun, width: u32, height: u32, above: usize) -> Option<ExportClip> {
+        let picture = crate::ktv_ball::prepared(&self.dir, &run.ball)?;
+        let whole = &run.whole;
+        let tall = run.stops.iter().map(|s| s.tall).fold(0.0, f64::max);
+        if tall <= 0.0 {
+            return None;
+        }
+        // The picture is fitted to the frame at a scale of one: the
+        // scale that makes its art `size` words tall.
+        let side = f64::from(crate::ktv_ball::SIDE);
+        let art = f64::from(crate::ktv_ball::ART);
+        let fitted = f64::from(width.min(height).max(1));
+        let diameter = run.ball.size * tall;
+        let scale = diameter * side / art / fitted;
+        let opacity = whole.opacity;
+        let keys = crate::ktv_ball::path(
+            &run.stops,
+            whole.duration,
+            run.ball.size,
+            run.ball.hop,
+            (width, height),
+            opacity,
+            (whole.fade_in > 0.0, whole.fade_out > 0.0),
+        );
+        Some(ExportClip {
+            path: picture.to_string_lossy().into_owned(),
+            hidden: whole.hidden,
+            muted: true,
+            volume: 0.0,
+            animation: keys
+                .into_iter()
+                .map(|key| concat_export::ExportKey {
+                    property: key.property.to_owned(),
+                    at: key.at,
+                    value: key.value,
+                    ease: key.ease,
+                })
+                .collect(),
+            fade_in: whole.fade_in,
+            fade_out: whole.fade_out,
+            scale,
+            opacity,
+            media_width: Some(crate::ktv_ball::SIDE),
+            media_height: Some(crate::ktv_ball::SIDE),
+            has_audio: Some(false),
+            ..ExportClip::blank(ClipKind::Image, whole.start, whole.duration, whole.track + above)
+        })
     }
 
     /// One style at one size, painted in memory: the name the monitor is
@@ -1063,6 +1161,14 @@ struct Placed<'a> {
     visible: bool,
     /// The word said in this share of the title, or none for the whole.
     word: Option<WordPart>,
+}
+
+/// One caption's KTV ball: what it is, the words it lands on, and the
+/// caption's whole clip, whose time, fades and opacity it shares.
+struct BallRun {
+    ball: concat_doc::model::WordBall,
+    stops: Vec<crate::ktv_ball::Stop>,
+    whole: ExportClip,
 }
 
 /// One timed word's share of a title drawn a word at a time: which word,
@@ -1525,7 +1631,10 @@ fn spoken_style(title: &Title, moment: Moment) -> (TitleStyle, Option<usize>) {
             Layer::Alone if !spoken => look.opacity = Some(0.0),
             _ => {}
         }
-        if look.is_empty() && !(spoken && moment.layer == Layer::Alone) {
+        // The ball lands on the spoken word, so its box is wanted even
+        // when the word has no look of its own.
+        if look.is_empty() && !(spoken && (moment.layer == Layer::Alone || looks.ball.is_some()))
+        {
             continue;
         }
         let own = title

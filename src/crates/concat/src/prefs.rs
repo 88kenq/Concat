@@ -347,6 +347,9 @@ pub struct Preferences {
     /// The caption style captions are set in, by id; `None` and a style no
     /// longer installed are Classic.
     pub caption_look: Option<String>,
+    /// The KTV hopping object captions are made with, as last set; `None`
+    /// is the caption style's own.
+    pub ktv_ball: Option<KtvBallPref>,
     /// The chosen speech model id.
     pub tts_model: Option<String>,
     /// The chosen voice id.
@@ -1810,5 +1813,44 @@ mod tests {
             .count();
         assert_eq!(leftovers, 0);
         let _ = std::fs::remove_dir_all(dirs.config.parent().expect("a root"));
+    }
+}
+
+/// The KTV object set in the captions sheet: on or off, which picture,
+/// and how big and how high it hops.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KtvBallPref {
+    pub on: bool,
+    pub shape: String,
+    /// A picture of one's own, prepared as a PNG; see `ktv::own_picture`.
+    pub image: Option<String>,
+    pub size: f64,
+    pub hop: f64,
+}
+
+impl Default for KtvBallPref {
+    fn default() -> KtvBallPref {
+        let base = concat_doc::model::WordBall::default();
+        KtvBallPref {
+            on: true,
+            shape: base.shape,
+            image: None,
+            size: base.size,
+            hop: base.hop,
+        }
+    }
+}
+
+impl KtvBallPref {
+    /// The ball as a caption carries it.
+    pub fn ball(&self) -> concat_doc::model::WordBall {
+        concat_doc::model::WordBall {
+            shape: self.shape.clone(),
+            image: self.image.clone(),
+            size: self.size.clamp(0.1, 3.0),
+            hop: self.hop.clamp(0.0, 5.0),
+            shadow: true,
+        }
     }
 }

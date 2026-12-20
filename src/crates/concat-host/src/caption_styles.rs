@@ -45,7 +45,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
 use concat_doc::model::{
-    Color, TextCase, Title, VarietyOrder, WordLook, WordLooks, WordMotion, WordMotionKind,
+    Color, TextCase, Title, VarietyOrder, WordBall, WordLook, WordLooks, WordMotion, WordMotionKind,
     WordVariety,
 };
 use serde::Deserialize;
@@ -70,6 +70,7 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("../caption-styles/concat.classic/caption.toml"),
     include_str!("../caption-styles/concat.highlight/caption.toml"),
     include_str!("../caption-styles/concat.karaoke/caption.toml"),
+    include_str!("../caption-styles/concat.ktv/caption.toml"),
     include_str!("../caption-styles/concat.pop/caption.toml"),
     include_str!("../caption-styles/concat.flash/caption.toml"),
     include_str!("../caption-styles/concat.box/caption.toml"),
@@ -229,6 +230,7 @@ impl CaptionPackage {
                 .map(VarietyTable::variety)
                 .transpose()
                 .map_err(&fail)?,
+            ball: file.ball.map(BallTable::ball).transpose().map_err(&fail)?,
         };
         Ok(CaptionPackage {
             id: id.clone(),
@@ -385,6 +387,8 @@ struct File {
     motion: Option<MotionTable>,
     #[serde(default)]
     variety: Option<VarietyTable>,
+    #[serde(default)]
+    ball: Option<BallTable>,
 }
 
 #[derive(Deserialize)]
@@ -571,6 +575,41 @@ impl MotionTable {
         let seconds = self.seconds.unwrap_or(0.2);
         within("motion.seconds", seconds, 0.0, 5.0)?;
         Ok(WordMotion { kind, seconds })
+    }
+}
+
+/// `[ball]`: the KTV object that hops from word to word.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BallTable {
+    #[serde(default)]
+    shape: Option<String>,
+    #[serde(default)]
+    size: Option<f64>,
+    #[serde(default)]
+    hop: Option<f64>,
+    #[serde(default)]
+    shadow: Option<bool>,
+}
+
+impl BallTable {
+    fn ball(self) -> Result<WordBall, String> {
+        let base = WordBall::default();
+        let shape = self.shape.unwrap_or(base.shape);
+        if !crate::ktv_ball::SHAPES.contains(&shape.as_str()) {
+            return Err(format!("ball.shape: `{shape}` is not a built-in picture"));
+        }
+        let size = self.size.unwrap_or(base.size);
+        within("ball.size", size, 0.1, 3.0)?;
+        let hop = self.hop.unwrap_or(base.hop);
+        within("ball.hop", hop, 0.0, 5.0)?;
+        Ok(WordBall {
+            shape,
+            image: None,
+            size,
+            hop,
+            shadow: self.shadow.unwrap_or(base.shadow),
+        })
     }
 }
 

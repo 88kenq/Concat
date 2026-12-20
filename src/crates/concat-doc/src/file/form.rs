@@ -37,7 +37,7 @@ use crate::model::{
     Param, Picture, Raw, Residual, Sequence, SequenceId, ShapeKind, ShapeShadow, ShapeStyle, Size,
     Sound, SoundStream, Speed, SpeedGraph, SpeedPoint, Stabilize, Stroke, StrokeAlign, StrokeDash,
     Subject, Take, TextAlign, TextCase, TextRun, TimeCurve, TimeMap, TimePoint, TimedWord, Title,
-    VarietyOrder, VoiceKind, VoiceMix, WordLook, WordLooks, WordMotion, WordMotionKind,
+    VarietyOrder, VoiceKind, VoiceMix, WordBall, WordLook, WordLooks, WordMotion, WordMotionKind,
     WordVariety,
 };
 use crate::time::{Rate, Tick, TickDur, TickLen};
@@ -1152,8 +1152,16 @@ part!(WordLooks {
     other_line = WordLook::default(),
     motion = None,
     variety = None,
+    ball = None,
 });
 part!(WordMotion { kind, seconds });
+part!(WordBall {
+    shape,
+    image = None,
+    size = 0.42,
+    hop = 0.8,
+    shadow = true,
+});
 part!(WordVariety {
     colors,
     order = VarietyOrder::Sequence,

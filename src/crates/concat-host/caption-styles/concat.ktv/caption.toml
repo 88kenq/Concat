@@ -1,0 +1,42 @@
+# KTV: the line lights up as it is sung, and a little ball hops along the
+# words, landing on each one the moment it is sung.
+format = 1
+
+[caption]
+id = "concat.ktv"
+[caption.names]
+en = "KTV bouncing ball"
+"zh-TW" = "KTV 跳球"
+"zh-Hans" = "KTV 跳球"
+
+[caption.samples]
+en = "A ball hops\nalong the words"
+"zh-TW" = "小球跟著歌聲\n一字一字跳"
+"zh-Hans" = "小球跟着歌声\n一字一字跳"
+
+[layout]
+chars_per_line = 16
+lines = 1
+max_seconds = 5.0
+
+[look]
+font_weight = 800
+color = "#ffffff"
+outline = "#1b2a6b"
+outline_width = 0.006
+shadow = true
+
+[words.upcoming]
+color = "#ffffff"
+
+[words.spoken]
+color = "#4fd2ff"
+
+[words.said]
+color = "#4fd2ff"
+
+[ball]
+shape = "ball"
+size = 0.42
+hop = 0.8
+shadow = true

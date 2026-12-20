@@ -291,6 +291,37 @@ pub struct WordLooks {
     /// Spoken colours the captions of a lane take in turn, or none for
     /// the spoken look's own.
     pub variety: Option<WordVariety>,
+    /// A KTV object that hops from word to word as each is said, or none.
+    pub ball: Option<WordBall>,
+}
+
+/// The object that hops along a caption's words, landing on each as it
+/// is said, the way a karaoke screen's ball does.
+#[derive(Clone, PartialEq, Debug)]
+pub struct WordBall {
+    /// One of the built-in pictures by name (`ball`, `star`, `heart`...),
+    /// used when `image` is none or cannot be read.
+    pub shape: String,
+    /// A picture of the person's own (PNG), by path; none for `shape`.
+    pub image: Option<String>,
+    /// Its size as a share of a word's height, 0.1 to 3.
+    pub size: f64,
+    /// How high it hops as a share of a word's height, 0 to 5.
+    pub hop: f64,
+    /// A soft shadow under it, the way a caption's words have one.
+    pub shadow: bool,
+}
+
+impl Default for WordBall {
+    fn default() -> WordBall {
+        WordBall {
+            shape: "ball".to_owned(),
+            image: None,
+            size: 0.42,
+            hop: 0.8,
+            shadow: true,
+        }
+    }
 }
 
 impl WordLooks {
@@ -318,6 +349,7 @@ impl WordLooks {
             && self.keyword.is_empty()
             && self.other_line.is_empty()
             && self.motion.is_none()
+            && self.ball.is_none()
             && self
                 .variety
                 .as_ref()
@@ -492,16 +524,27 @@ pub fn word_spans(text: &str) -> Vec<(String, u32, u32)> {
     let mut word = String::new();
     let mut from = 0u32;
     let mut count = 0u32;
+    let mut last: Option<char> = None;
     for c in text.chars() {
         if c.is_whitespace() {
             if !word.is_empty() {
                 out.push((std::mem::take(&mut word), from, count));
             }
         } else {
+            // Chinese and Japanese are written without spaces: each of
+            // their characters is a word of its own, said at its own
+            // moment, with the punctuation after it kept on it.
+            let apart = !word.is_empty()
+                && c.is_alphanumeric()
+                && (is_cjk(c) || last.is_some_and(is_cjk));
+            if apart {
+                out.push((std::mem::take(&mut word), from, count));
+            }
             if word.is_empty() {
                 from = count;
             }
             word.push(c);
+            last = Some(c);
         }
         count += 1;
     }
@@ -509,6 +552,18 @@ pub fn word_spans(text: &str) -> Vec<(String, u32, u32)> {
         out.push((word, from, count));
     }
     out
+}
+
+/// Whether `c` is a Chinese character or Japanese kana: script written
+/// without spaces between its words.
+pub fn is_cjk(c: char) -> bool {
+    matches!(c as u32,
+        0x3040..=0x30ff     // kana
+        | 0x3400..=0x4dbf   // CJK extension A
+        | 0x4e00..=0x9fff   // CJK unified ideographs
+        | 0xf900..=0xfaff   // compatibility ideographs
+        | 0x20000..=0x3134f // extensions B to G
+    )
 }
 
 /// How a title's lines sit in their block.

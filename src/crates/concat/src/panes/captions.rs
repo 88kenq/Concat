@@ -1418,10 +1418,30 @@ fn heard(segment: Segment) -> Heard {
 /// picked caption style's, with its words' looks, and the style's own
 /// size as a multiple of the middle one.
 fn caption_base(studio: &Studio) -> (Option<Title>, f64) {
-    match picked_style(studio) {
+    let (title, size) = match picked_style(studio) {
         Some(style) => (Some(style.title(CAPTION_SIZES[1])), style.size),
         None => (None, 1.0),
+    };
+    (with_ktv_ball(studio, title), size)
+}
+
+/// `title` with the KTV object the sheet has set, over the style's own:
+/// on, it hops along the words; off, there is none.
+fn with_ktv_ball(studio: &Studio, title: Option<Title>) -> Option<Title> {
+    let Some(pref) = &studio.prefs.ktv_ball else {
+        return title;
+    };
+    let mut title = title.unwrap_or_default();
+    if pref.on {
+        let looks = title.word_looks.get_or_insert_with(Default::default);
+        looks.ball = Some(pref.ball());
+    } else if let Some(looks) = title.word_looks.as_mut() {
+        looks.ball = None;
+        if looks.is_plain() {
+            title.word_looks = None;
+        }
     }
+    Some(title)
 }
 
 /// The captions of words heard, each run of them in one clip and timed on

@@ -42,6 +42,7 @@ mod grading;
 mod host;
 mod i18n;
 mod keymap;
+mod ktv;
 mod meters;
 mod motion_tiles;
 mod platform;
@@ -1919,8 +1920,22 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<crate::ui::CaptionStyles>()
         .on_picked(on_window!(|state, id: SharedString| {
             state.prefs.caption_look = Some(id.to_string());
+            // The KTV style is its hopping ball: picking it turns the
+            // ball on.
+            if id.as_str() == "concat.ktv"
+                && !state.prefs.ktv_ball.as_ref().is_some_and(|pref| pref.on)
+            {
+                let mut pref = state.prefs.ktv_ball.clone().unwrap_or_default();
+                pref.on = true;
+                state.prefs.ktv_ball = Some(pref);
+                let ball = state.prefs.ktv_ball.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    crate::host::Shell::with(|_, app| crate::ktv::show(&app, ball.as_ref()));
+                });
+            }
             state.prefs.save(&state.host.dirs);
         }));
+    ktv::wire(&app);
     app.global::<Meters>().on_clip_cleared({
         let weak = app.as_weak();
         move || {

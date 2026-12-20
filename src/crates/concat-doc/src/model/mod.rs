@@ -245,8 +245,8 @@ pub use item::{
 };
 pub use look::{
     CaptionLook, Gradient, LineHead, ShapeKind, ShapeShadow, ShapeStyle, StrokeAlign, StrokeDash,
-    TextAlign, TextCase, TextRun, TimedWord, Title, VarietyOrder, WordLook, WordLooks, WordMotion,
-    WordMotionKind, WordTime, WordVariety, realign_words, tidy_words, word_spans,
+    TextAlign, TextCase, TextRun, TimedWord, Title, VarietyOrder, WordBall, WordLook, WordLooks, WordMotion,
+    WordMotionKind, WordTime, WordVariety, is_cjk, realign_words, tidy_words, word_spans,
 };
 pub use media::{
     BeatMarks, ColorRange, ColorSpace, Media, MediaKind, MediaOrigin, Size, SoundStream,

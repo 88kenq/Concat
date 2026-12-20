@@ -11,7 +11,10 @@ concat-core.workspace = true
 concat-host.workspace = true
 concat-media.workspace = true
 concat-worker.workspace = true
+concat-doc.workspace = true
 serde = { version = "1", features = ["derive"] }
+zhconv = "0.4"
+jieba-rs = "0.12"
 serde_json.workspace = true
 
 # Model downloads. Blocking on purpose: downloads run on their own thread,

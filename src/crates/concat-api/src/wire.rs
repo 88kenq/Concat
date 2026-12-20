@@ -906,6 +906,27 @@ pub struct WordLooks {
     /// Spoken colours a lane's captions take in turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub variety: Option<WordVariety>,
+    /// A KTV object hopping from word to word as each is said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ball: Option<WordBall>,
+}
+
+/// The KTV object that hops along a caption's words.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordBall {
+    /// A built-in picture's name: "ball", "star", "heart", "note"...
+    pub shape: String,
+    /// A PNG of one's own, by path, over the built-in picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// Its size as a share of a word's height.
+    pub size: f64,
+    /// How high it hops as a share of a word's height.
+    pub hop: f64,
+    /// A soft shadow under it.
+    pub shadow: bool,
 }
 
 /// How the spoken word comes in.
@@ -983,6 +1004,13 @@ impl WordLooks {
                 }
                 .to_owned(),
             }),
+            ball: looks.ball.as_ref().map(|ball| WordBall {
+                shape: ball.shape.clone(),
+                image: ball.image.clone(),
+                size: ball.size,
+                hop: ball.hop,
+                shadow: ball.shadow,
+            }),
         }
     }
 
@@ -1034,6 +1062,13 @@ impl WordLooks {
                     Ok(m::WordVariety { colors, order })
                 })
                 .transpose()?,
+            ball: self.ball.as_ref().map(|ball| m::WordBall {
+                shape: ball.shape.clone(),
+                image: ball.image.clone(),
+                size: ball.size.clamp(0.1, 3.0),
+                hop: ball.hop.clamp(0.0, 5.0),
+                shadow: ball.shadow,
+            }),
         })
     }
 }

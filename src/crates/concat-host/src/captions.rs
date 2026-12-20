@@ -197,9 +197,29 @@ fn timed(stretch: &Heard, text: &str, speed: f64) -> Vec<TimedWord> {
         joined.push_str(said);
         count += said.chars().count() as u32;
         let start = ((word.start - stretch.start) / speed).max(0.0);
+        let end = ((word.end - stretch.start) / speed).max(start);
+        // A Chinese word is sung a character at a time: each character
+        // its own share of the word's time, by the spans the caption's
+        // words are matched on, so a karaoke look and its ball go
+        // character by character.
+        let spans = concat_doc::model::word_spans(said);
+        if spans.len() > 1 && said.chars().any(concat_doc::model::is_cjk) {
+            let n = spans.len() as f64;
+            for (k, (_, a, b)) in spans.iter().enumerate() {
+                let s = start + (end - start) * k as f64 / n;
+                words.push(TimedWord {
+                    start: s,
+                    end: start + (end - start) * (k + 1) as f64 / n,
+                    from: from + a,
+                    to: from + b,
+                    keyword: word.keyword,
+                });
+            }
+            continue;
+        }
         words.push(TimedWord {
             start,
-            end: ((word.end - stretch.start) / speed).max(start),
+            end,
             from,
             to: count,
             keyword: word.keyword,

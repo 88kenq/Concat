@@ -37,6 +37,7 @@ pub mod tts;
 #[cfg(feature = "isolate")]
 pub mod vocals;
 pub mod words;
+pub mod zh;
 
 use concat_core::Halt;
 pub use transcribe::Transcriber;

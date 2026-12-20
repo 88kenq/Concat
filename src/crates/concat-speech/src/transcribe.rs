@@ -1302,6 +1302,12 @@ impl Transcriber {
         let mut params = FullParams::new(strategy);
         params.set_n_threads(threads as i32);
         params.set_language(Some(language));
+        // Whisper writes Chinese the way its prompt does: a Traditional
+        // one, with punctuation, is what it then writes, before the
+        // characters are set right in `zh`.
+        if language.starts_with("zh") {
+            params.set_initial_prompt("以下是台灣的繁體中文，句子有標點符號。");
+        }
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -1429,6 +1435,12 @@ impl Transcriber {
         };
         // Laid out as every recogniser's words are.
         let words: Vec<Word> = lines.into_iter().flat_map(|line| line.words).collect();
+        // Chinese in Taiwan's characters, cut into real words.
+        let words = if language.starts_with("zh") {
+            crate::zh::taiwan(words)
+        } else {
+            words
+        };
         Ok(captions(&words, Layout::default()))
     }
 

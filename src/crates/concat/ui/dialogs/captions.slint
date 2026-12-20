@@ -175,6 +175,129 @@ export component CaptionStyleGrid inherits Rectangle {
     }
 }
 
+/// The KTV object that hops along the words as they are sung: on or off,
+/// one of the built-in pictures or one of one's own, and how big and how
+/// high. A global, as the caption styles are, set by the window from the
+/// preferences.
+export global KtvBall {
+    in property <[image]> pictures;
+    in property <[string]> names;
+    in property <bool> on;
+    /// The picture picked: an index into `pictures`, or `pictures.length`
+    /// for one's own.
+    in property <int> picked;
+    in property <image> own;
+    in property <bool> has-own;
+    /// 0 small, 1 medium, 2 large.
+    in property <int> size;
+    /// 0 low, 1 medium, 2 high.
+    in property <int> hop;
+    callback switched(on: bool);
+    callback picked-picture(index: int);
+    callback choose-own();
+    callback size-changed(index: int);
+    callback hop-changed(index: int);
+}
+
+component KtvPictureTile inherits Rectangle {
+    in property <image> picture;
+    in property <string> name;
+    in property <bool> picked;
+    callback clicked();
+
+    border-radius: Theme.r;
+    background: root.picked ? Theme.accent-soft : (touch.has-hover ? Theme.field-hover : transparent);
+    border-width: root.picked ? 2px : 1px;
+    border-color: root.picked ? Theme.accent : Theme.line;
+
+    Image {
+        x: 6px;
+        y: 6px;
+        width: parent.width - 12px;
+        height: parent.height - 12px;
+        source: root.picture;
+        image-fit: contain;
+        image-rendering: smooth;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The KTV object's settings: a switch on the title, the pictures as a
+/// grid with one's own last, and its size and hop.
+export component KtvBallSection inherits DialogSection {
+    title: I18n.t("ktv.title");
+    hint: I18n.t("ktv.hint");
+    switchable: true;
+    on: KtvBall.on;
+    open: KtvBall.on;
+    switched(on) => { KtvBall.switched(on); }
+
+    property <length> gap: 6px;
+    property <int> count: KtvBall.pictures.length + 1;
+
+    grid := Rectangle {
+        property <int> columns: Math.max(5, Math.floor((self.width + root.gap) / (46px + root.gap)));
+        property <length> tile: (self.width - (self.columns - 1) * root.gap) / self.columns;
+        horizontal-stretch: 1;
+        height: Math.ceil(root.count / self.columns) * (self.tile + root.gap) - root.gap;
+
+        for picture[index] in KtvBall.pictures: KtvPictureTile {
+            x: Math.mod(index, grid.columns) * (grid.tile + root.gap);
+            y: Math.floor(index / grid.columns) * (grid.tile + root.gap);
+            width: grid.tile;
+            height: grid.tile;
+            picture: picture;
+            name: KtvBall.names[index];
+            picked: KtvBall.picked == index;
+            clicked => { KtvBall.picked-picture(index); }
+        }
+
+        own := KtvPictureTile {
+            x: Math.mod(KtvBall.pictures.length, grid.columns) * (grid.tile + root.gap);
+            y: Math.floor(KtvBall.pictures.length / grid.columns) * (grid.tile + root.gap);
+            width: grid.tile;
+            height: grid.tile;
+            picture: KtvBall.own;
+            name: I18n.t("ktv.ownPicture");
+            picked: KtvBall.picked == KtvBall.pictures.length;
+            clicked => { KtvBall.choose-own(); }
+        }
+        if !KtvBall.has-own: Text {
+            x: own.x;
+            y: own.y;
+            width: own.width;
+            height: own.height;
+            text: "+";
+            font-size: grid.tile * 0.5;
+            color: Theme.fg-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    DialogRow {
+        label: I18n.t("ktv.size");
+        SegmentedControl {
+            options: [I18n.t("ktv.small"), I18n.t("ktv.medium"), I18n.t("ktv.large")];
+            current: KtvBall.size;
+            changed(index) => { KtvBall.size-changed(index); }
+        }
+    }
+
+    DialogRow {
+        label: I18n.t("ktv.hop");
+        SegmentedControl {
+            options: [I18n.t("ktv.low"), I18n.t("ktv.medium"), I18n.t("ktv.high")];
+            current: KtvBall.hop;
+            changed(index) => { KtvBall.hop-changed(index); }
+        }
+    }
+}
+
 /// One caption in the caption list.
 export struct CaptionRowData {
     id: string,
@@ -629,6 +752,8 @@ export component CaptionsForm inherits VerticalLayout {
 
             CaptionStyleGrid {}
         }
+
+        if !root.data.running: KtvBallSection {}
 
         // How the words heard are cut into captions, a dropdown on its
         // title; a script is cut by its sentences.

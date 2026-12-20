@@ -138,6 +138,12 @@ fn ends_sentence(word: &str) -> bool {
     trimmed.ends_with(['.', '!', '?', '…', '。', '！', '？'])
 }
 
+/// A Chinese or Japanese character, or the full-width punctuation that
+/// goes with them: what is written with no space either side.
+fn cjk_or_mark(c: char) -> bool {
+    concat_doc::model::is_cjk(c) || matches!(c as u32, 0x3000..=0x303f | 0xff00..=0xffef)
+}
+
 /// Characters of a line, as a reader counts them.
 fn chars(text: &str) -> usize {
     text.chars().count()
@@ -355,7 +361,14 @@ fn segment_of(words: &[&Word], breaks: &[usize]) -> Segment {
     let mut text = String::new();
     for (index, word) in words.iter().enumerate() {
         if index > 0 {
-            text.push(if breaks.contains(&index) { '\n' } else { ' ' });
+            if breaks.contains(&index) {
+                text.push('\n');
+            } else if !(text.chars().last().is_some_and(cjk_or_mark)
+                && word.text.trim().chars().next().is_some_and(cjk_or_mark))
+            {
+                // Chinese words run on without a space between them.
+                text.push(' ');
+            }
         }
         text.push_str(word.text.trim());
     }

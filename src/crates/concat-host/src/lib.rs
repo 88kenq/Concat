@@ -41,6 +41,7 @@ pub mod export_apart;
 pub mod gpu_hang;
 pub mod interrupt;
 pub mod jobs;
+pub mod ktv_ball;
 pub mod lock;
 pub mod logs;
 pub mod machine;
