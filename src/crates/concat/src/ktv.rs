@@ -9,7 +9,7 @@ use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Shar
 
 use crate::host::Shell;
 use crate::prefs::KtvBallPref;
-use crate::ui::{App, KtvBall};
+use crate::ui::{App, KtvBall, MonitorSound};
 
 /// The sizes the picker offers, small to large, as shares of a word's
 /// height.
@@ -170,6 +170,31 @@ pub fn wire(app: &App) {
     slint::Timer::single_shot(std::time::Duration::ZERO, || {
         Shell::with(|shell, app| {
             show(&app, shell.studio.borrow().prefs.ktv_ball.as_ref());
+        });
+    });
+}
+
+/// The monitor's volume: the slider and the speaker button by the
+/// preview's bar, remembered in the preferences.
+pub fn wire_monitor_sound(app: &App) {
+    let global = app.global::<MonitorSound>();
+    global.on_changed(|volume, keep| {
+        Shell::with(|shell, _| {
+            let mut studio = shell.studio.borrow_mut();
+            studio.host.playback.set_volume(volume);
+            // Kept when the slider is let go, not on every step of a drag.
+            if keep {
+                studio.prefs.monitor_volume = Some(volume.clamp(0.0, 1.0));
+                studio.prefs.save(&studio.host.dirs);
+            }
+        });
+    });
+    slint::Timer::single_shot(std::time::Duration::ZERO, || {
+        Shell::with(|shell, app| {
+            let studio = shell.studio.borrow();
+            let volume = studio.prefs.monitor_volume.unwrap_or(1.0).clamp(0.0, 1.0);
+            studio.host.playback.set_volume(volume);
+            app.global::<MonitorSound>().set_volume(volume);
         });
     });
 }

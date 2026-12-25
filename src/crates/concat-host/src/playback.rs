@@ -544,6 +544,9 @@ struct Shared {
     /// voiceover takes the picture without the timeline's sound, so the
     /// speakers do not bleed into the microphone.
     muted: AtomicBool,
+    /// How loud the speakers play the mix, 0 to 1, as f32 bits: the
+    /// monitor's own volume, which the meters and an export never hear.
+    volume: AtomicU32,
     /// The loudest sample each side has sent the speakers since the meters
     /// last looked, before the hard limit, as f32 bits: what the VU meters
     /// show. Above 1.0 is a mix that clipped.
@@ -569,6 +572,7 @@ impl Shared {
             playing: AtomicBool::new(false),
             driven: AtomicBool::new(false),
             muted: AtomicBool::new(false),
+            volume: AtomicU32::new(1.0f32.to_bits()),
             peak_left: AtomicU32::new(0),
             peak_right: AtomicU32::new(0),
         }
@@ -971,6 +975,13 @@ impl Playback {
     /// touched: the picture plays on in time either way.
     pub fn set_muted(&self, muted: bool) {
         self.shared.muted.store(muted, Ordering::Relaxed);
+    }
+
+    /// How loud the speakers play, 0 to 1. The mix itself, its meters and
+    /// an export are as they were.
+    pub fn set_volume(&self, volume: f32) {
+        let volume = if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 1.0 };
+        self.shared.volume.store(volume.to_bits(), Ordering::Relaxed);
     }
 
     /// Replaces the audible clip set.
@@ -1749,6 +1760,7 @@ where
                 }
 
                 let silent = shared.muted.load(Ordering::Relaxed);
+                let volume = f32::from_bits(shared.volume.load(Ordering::Relaxed));
                 let begun = position;
                 let (mut loudest_left, mut loudest_right) = (0.0f32, 0.0f32);
                 for frame in data.chunks_mut(channels) {
@@ -1788,9 +1800,9 @@ where
                     loudest_right = loudest_right.max(right.abs());
                     // Hard limit. A mix of boosted clips can exceed full
                     // scale; wrapping would be far worse than flattening.
-                    frame[0] = T::from_sample(left.clamp(-1.0, 1.0));
+                    frame[0] = T::from_sample(left.clamp(-1.0, 1.0) * volume);
                     if channels > 1 {
-                        frame[1] = T::from_sample(right.clamp(-1.0, 1.0));
+                        frame[1] = T::from_sample(right.clamp(-1.0, 1.0) * volume);
                     }
                     for extra in frame.iter_mut().skip(2) {
                         *extra = T::from_sample(0.0);

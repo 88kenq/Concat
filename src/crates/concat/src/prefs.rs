@@ -356,6 +356,8 @@ pub struct Preferences {
     pub tts_voice: Option<i32>,
     /// The interface's locale code ("de", "pt-BR", ...); absent is English.
     pub locale: Option<String>,
+    /// How loud the monitor plays, 0 to 1; absent is full.
+    pub monitor_volume: Option<f32>,
     /// The folder the last project made from the start screen went in, as
     /// an absolute path with nothing around it: what the new-project
     /// sheet's Location starts at. Read through

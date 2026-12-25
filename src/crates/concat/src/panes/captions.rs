@@ -914,6 +914,9 @@ impl CaptionsPane {
             .iter()
             .filter(|cue| !cue.words.trim().is_empty())
             .count();
+        // The clips heard this time: captions heard in them before are
+        // replaced by these, not laid a second time over them.
+        let clips: Vec<ItemId> = cues.iter().filter_map(|cue| cue.heard).collect();
         let Some(mut command) = place_captions(cues, look, base.as_ref()) else {
             if self.missed > 0 {
                 // Nothing to show for the run, and a reason: the panel
@@ -941,8 +944,25 @@ impl CaptionsPane {
             self.total - self.missed,
             self.total
         );
+        let before: Vec<ItemId> = list_rows(studio)
+            .into_iter()
+            .filter(|row| row.heard_in.is_some_and(|clip| clips.contains(&clip)))
+            .map(|row| row.id)
+            .collect();
         let _told = crate::studio::Asked::told();
-        studio.apply(command);
+        if before.is_empty() {
+            studio.apply(command);
+        } else {
+            log::info!("captions: replaced {} heard in the same clips before", before.len());
+            studio.apply(Command::Batch {
+                commands: vec![
+                    Command::EditCaptions {
+                        edits: vec![CaptionEdit::Delete { items: before }],
+                    },
+                    command,
+                ],
+            });
+        }
         if self.missed > 0 {
             studio.notify(
                 &tf("captions.addedCaptionsMissed", &[&count, &self.missed]),

@@ -14,6 +14,16 @@ import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
 import { ClipKind, StageGuideData, StageItemData } from "../timeline/model.slint";
 import { ContextMenu, MenuMetrics, MenuRow } from "../primitives/context-menu.slint";
 
+/// How loud the monitor plays, 0 to 1: the slider by the preview's bar. A
+/// global, set by the window from the preferences. `changed` is told each
+/// step of a drag, and `keep` when it is let go.
+export global MonitorSound {
+    in-out property <float> volume: 1;
+    /// What the speaker button goes back to after a mute.
+    in-out property <float> before: 1;
+    callback changed(volume: float, keep: bool);
+}
+
 // The programme monitor: a header that says what the output is, a stage on a
 // sunken viewport, and a transport tray under it in three parts — timecode on
 // the leading edge, the buttons dead centre, the output and zoom pickers on
@@ -714,6 +724,8 @@ component StageOverlay inherits Rectangle {
     pure callback hit(x: float, y: float) -> bool;
     /// A double-click on the bare well.
     callback well-double-pressed();
+    /// A press let go where it went down, on the frame: play or pause.
+    callback clicked();
 
     background: transparent;
 
@@ -779,6 +791,14 @@ component StageOverlay inherits Rectangle {
                 if (self.live) {
                     self.live = false;
                     root.released();
+                    // Let go where it went down, with no brush or dropper
+                    // in hand: a click on the picture, as on any player.
+                    if (event.kind == PointerEventKind.up
+                        && !root.painting && !root.picking
+                        && Math.abs((self.mouse-x - self.pressed-x) / 1px) < 4
+                        && Math.abs((self.mouse-y - self.pressed-y) / 1px) < 4) {
+                        root.clicked();
+                    }
                 }
                 if (self.panning) {
                     self.panning = false;
@@ -1235,6 +1255,7 @@ export component PreviewPane inherits Rectangle {
                 well-h: view.height;
                 hit(x, y) => { return root.stage-hit(x, y); }
                 well-double-pressed => { viewport.fit(); }
+                clicked => { root.play-toggled(); }
                 trim-held: root.trim-held;
                 trim-key(held) => { root.trim-held = held; }
                 guides: root.stage-guides;
@@ -1376,7 +1397,9 @@ export component PreviewPane inherits Rectangle {
             height: 20px;
             background: Theme.panel;
             property <length> pad: 12px;
-            property <length> run: Math.max(1px, self.width - 2 * self.pad);
+            // The bar leaves the right end to the volume.
+            property <length> sound-w: self.width >= 360px ? 122px : 0px;
+            property <length> run: Math.max(1px, self.width - 2 * self.pad - self.sound-w);
             property <float> at: root.duration > 0 ? Math.clamp(root.playhead / root.duration, 0, 1) : 0;
 
             Rectangle {
@@ -1405,6 +1428,7 @@ export component PreviewPane inherits Rectangle {
             }
 
             seek-touch := TouchArea {
+                width: seek-bar.pad * 2 + seek-bar.run;
                 mouse-cursor: pointer;
                 function go() {
                     root.seek(Math.clamp((self.mouse-x - seek-bar.pad) / seek-bar.run, 0, 1) * root.duration);
@@ -1417,6 +1441,84 @@ export component PreviewPane inherits Rectangle {
                 moved => {
                     if (self.pressed) {
                         self.go();
+                    }
+                }
+            }
+
+            // The monitor's volume: the speaker mutes and unmutes, the bar
+            // is pressed or dragged.
+            if seek-bar.sound-w > 0: Rectangle {
+                x: seek-bar.width - seek-bar.sound-w;
+                width: seek-bar.sound-w;
+                property <length> from: 30px;
+                property <length> span: self.width - 30px - 14px;
+
+                Rectangle {
+                    x: 4px;
+                    width: 20px;
+                    Icon {
+                        glyph: MonitorSound.volume > 0 ? Glyph.volume : Glyph.volume-off;
+                        size: 14px;
+                        tint: Theme.fg-dim;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (MonitorSound.volume > 0) {
+                                MonitorSound.before = MonitorSound.volume;
+                                MonitorSound.volume = 0;
+                            } else {
+                                MonitorSound.volume = MonitorSound.before > 0 ? MonitorSound.before : 1;
+                            }
+                            MonitorSound.changed(MonitorSound.volume, true);
+                        }
+                    }
+                }
+                Rectangle {
+                    x: parent.from;
+                    y: 8px;
+                    width: parent.span;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.line;
+                }
+                Rectangle {
+                    x: parent.from;
+                    y: 8px;
+                    width: parent.span * MonitorSound.volume;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.fg-dim;
+                }
+                Rectangle {
+                    x: parent.from + parent.span * MonitorSound.volume - 5px;
+                    y: 5px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Theme.fg;
+                }
+                TouchArea {
+                    x: parent.from - 6px;
+                    width: parent.span + 12px;
+                    mouse-cursor: pointer;
+                    function set(keep: bool) {
+                        MonitorSound.volume = Math.clamp((self.mouse-x - 6px) / parent.span, 0, 1);
+                        MonitorSound.changed(MonitorSound.volume, keep);
+                    }
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.left) {
+                            if (event.kind == PointerEventKind.down) {
+                                self.set(false);
+                            } else if (event.kind == PointerEventKind.up) {
+                                self.set(true);
+                            }
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            self.set(false);
+                        }
                     }
                 }
             }

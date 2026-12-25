@@ -1741,8 +1741,14 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
 
     // ── the monitor ──
     editor.on_seek(on_lanes!(|state, seconds: f32| {
+        // A seek while it plays goes on playing from there, the way a
+        // player's bar does; one made while paused stays paused.
+        let playing = state.playing;
         state.pause();
         state.seek(seconds);
+        if playing && state.playhead < state.duration() {
+            state.play_toggle();
+        }
     }));
     editor.on_step_frames(on_lanes!(|state, frames: f32| {
         state.pause();
@@ -1936,6 +1942,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             state.prefs.save(&state.host.dirs);
         }));
     ktv::wire(&app);
+    ktv::wire_monitor_sound(&app);
     app.global::<Meters>().on_clip_cleared({
         let weak = app.as_weak();
         move || {
