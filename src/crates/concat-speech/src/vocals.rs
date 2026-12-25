@@ -541,3 +541,54 @@ mod tests {
         eprintln!("separated in {:?} on {workers} workers", started.elapsed());
     }
 }
+
+/// Asked to stop: a song's singing being parted for its captions.
+static SONG_CANCEL: AtomicBool = AtomicBool::new(false);
+
+/// Stops [`sung_apart`] at its next check.
+pub fn cancel_sung_apart() {
+    SONG_CANCEL.store(true, Ordering::Relaxed);
+}
+
+/// The singing of stream `stream` of `source` apart from its music, as a
+/// file, for a song's captions to be heard and timed in: the networks are
+/// fetched the first time (39 MB), and the singing is kept under the
+/// app's data by the file it came from, so a song is parted once.
+pub fn sung_apart(
+    dirs: &concat_host::dirs::AppDirs,
+    source: &Path,
+    stream: Option<usize>,
+) -> Result<PathBuf, Halt> {
+    use std::hash::{Hash, Hasher};
+    SONG_CANCEL.store(false, Ordering::Relaxed);
+    let about = std::fs::metadata(source)
+        .map_err(|error| format!("could not read {}: {error}", source.display()))?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    source.hash(&mut hasher);
+    about.len().hash(&mut hasher);
+    about.modified().ok().hash(&mut hasher);
+    stream.hash(&mut hasher);
+    let dir = dirs
+        .data
+        .join("song-vocals")
+        .join(format!("{:016x}", hasher.finish()));
+    let stems = Stems {
+        voice: dir.join("voice.wav"),
+        rest: dir.join("rest.wav"),
+    };
+    if stems.voice.is_file() {
+        return Ok(stems.voice);
+    }
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+    let mut fetch = |id| concat_host::cutout::fetch_model(&dirs.data, id, &SONG_CANCEL, &mut |_, _| {});
+    let networks = Networks {
+        vocals: fetch(concat_vision::models::ModelId::SpleeterVocals)?,
+        accompaniment: fetch(concat_vision::models::ModelId::SpleeterAccompaniment)?,
+    };
+    let workers = workers_for(concat_host::memory::total());
+    separate(source, stream, &networks, &stems, workers, &SONG_CANCEL, &mut |_| {})?;
+    // Only the singing is wanted here.
+    let _ = std::fs::remove_file(&stems.rest);
+    Ok(stems.voice)
+}

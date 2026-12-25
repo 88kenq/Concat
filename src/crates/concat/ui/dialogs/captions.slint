@@ -192,6 +192,10 @@ export global KtvBall {
     in property <int> size;
     /// 0 low, 1 medium, 2 high.
     in property <int> hop;
+    /// Captions are heard as a song's: the singing parted from the music,
+    /// a line of the lyrics a caption, each character timed as it is sung.
+    in property <bool> song;
+    callback song-toggled(on: bool);
     callback switched(on: bool);
     callback picked-picture(index: int);
     callback choose-own();
@@ -641,9 +645,11 @@ export component CaptionsForm inherits VerticalLayout {
 
         // The words typed, first; the switch under it takes them from a
         // voice instead, and the script folds away while it is on.
-        if !root.data.running && !root.from-voice: DialogSection {
+        if !root.data.running: DialogSection {
             first: true;
-            title: I18n.t("common.script");
+            // With the voice switch on these are the song's lyrics, set on
+            // screen as typed and timed by the singing.
+            title: root.from-voice ? I18n.t("ktv.lyrics") : I18n.t("common.script");
             // The switch's heading sits right under the box, as close to
             // it as this title is above it.
             foot: 4px;
@@ -686,10 +692,17 @@ export component CaptionsForm inherits VerticalLayout {
                 if root.draft == "" && !script.has-focus: Text {
                     x: 0;
                     y: script-box.pad-y;
-                    text: I18n.t("captions.typeWordsPutScreen");
+                    text: root.from-voice ? I18n.t("ktv.lyricsPlaceholder") : I18n.t("captions.typeWordsPutScreen");
                     color: Theme.fg-dim;
                     font-size: Theme.fs-lg;
                 }
+            }
+
+            if root.from-voice: Text {
+                text: root.draft == "" ? I18n.t("ktv.lyricsNone") : I18n.t("ktv.lyricsGiven");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-prose;
+                wrap: word-wrap;
             }
         }
 
@@ -735,6 +748,22 @@ export component CaptionsForm inherits VerticalLayout {
                     enabled: !root.data.language-fixed && root.languages.length > 1;
                     changed(index) => { root.language-changed(index); }
                 }
+            }
+
+            DialogRow {
+                label: I18n.t("ktv.song");
+                SegmentedControl {
+                    options: [I18n.t("ktv.songOff"), I18n.t("ktv.songOn")];
+                    current: KtvBall.song ? 1 : 0;
+                    changed(index) => { KtvBall.song-toggled(index == 1); }
+                }
+            }
+
+            if KtvBall.song: Text {
+                text: I18n.t("ktv.songHint");
+                color: Theme.fg-muted;
+                font-size: Theme.fs-prose;
+                wrap: word-wrap;
             }
 
             if !root.data.ready: Text {

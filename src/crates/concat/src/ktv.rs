@@ -55,6 +55,7 @@ pub fn show(app: &App, pref: Option<&KtvBallPref>) {
     global.set_names(ModelRc::new(VecModel::from(names)));
     let base = KtvBallPref {
         on: false,
+        song: false,
         ..KtvBallPref::default()
     };
     let pref = pref.unwrap_or(&base);
@@ -74,6 +75,7 @@ pub fn show(app: &App, pref: Option<&KtvBallPref>) {
             .position(|shape| *shape == pref.shape)
             .map_or(0, |index| index as i32)
     });
+    global.set_song(pref.song);
     global.set_size(nearest(pref.size, &SIZES));
     global.set_hop(nearest(pref.hop, &HOPS));
 }
@@ -118,6 +120,20 @@ pub fn own_picture(data: &Path, source: &Path) -> Result<PathBuf, String> {
 pub fn wire(app: &App) {
     let global = app.global::<KtvBall>();
     global.on_switched(|on| change(|pref| pref.on = on));
+    global.on_song_toggled(|on| {
+        Shell::with(|shell, app| {
+            let mut studio = shell.studio.borrow_mut();
+            // The song switch alone does not turn the hopping object on.
+            let mut pref = studio.prefs.ktv_ball.clone().unwrap_or(KtvBallPref {
+                on: false,
+                ..KtvBallPref::default()
+            });
+            pref.song = on;
+            studio.prefs.ktv_ball = Some(pref);
+            studio.prefs.save(&studio.host.dirs);
+            show(&app, studio.prefs.ktv_ball.as_ref());
+        });
+    });
     global.on_picked_picture(|index| {
         change(|pref| {
             if let Some(shape) = concat_host::ktv_ball::SHAPES.get(index as usize) {

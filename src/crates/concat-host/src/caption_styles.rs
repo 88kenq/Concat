@@ -673,7 +673,7 @@ mod tests {
     #[test]
     fn every_built_in_loads_and_classic_is_first_and_plain() {
         let builtins = builtins();
-        assert_eq!(builtins.len(), 7);
+        assert_eq!(builtins.len(), 8);
         assert_eq!(builtins[0].id, CLASSIC);
         assert!(builtins[0].look.word_looks.is_none(), "classic is plain");
         for package in builtins {
@@ -821,9 +821,9 @@ order = "shuffle"
         );
         assert_eq!(errors.len(), 1, "{errors:?}");
         let every = all(&dirs);
-        assert_eq!(every.len(), 8);
+        assert_eq!(every.len(), 9);
         assert_eq!(every[0].id, CLASSIC);
-        assert_eq!(every[7].id, "someone.bold");
+        assert_eq!(every[8].id, "someone.bold");
         assert!(find(&dirs, "someone.bold").is_some());
         assert!(find(&dirs, "concat.pop").is_some());
         assert!(find(&dirs, "nobody.none").is_none());

@@ -1223,6 +1223,7 @@ impl Api {
                     .flatten(),
                 model_id: model,
                 speech: None,
+                song: None,
             };
             (request, session.path().to_owned())
         };

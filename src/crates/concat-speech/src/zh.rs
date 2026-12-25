@@ -36,41 +36,92 @@ pub fn taiwan_text(text: &str) -> String {
     zhconv::zhconv(text, zhconv::Variant::ZhTW)
 }
 
-/// `words` with every Chinese one in Taiwan's characters and cut into
-/// real words, each timed by its share of the characters; others as
-/// they were.
+/// `words` with their Chinese in Taiwan's characters and cut into real
+/// words, each timed by the characters it is made of; others as they
+/// were. Chinese is heard a character at a time, each with its own time:
+/// a run of them - up to a pause or a stop - is converted and cut
+/// together, and a word runs from its first character's start to its
+/// last's end.
 pub fn taiwan(words: Vec<Word>) -> Vec<Word> {
     let mut out = Vec::with_capacity(words.len());
+    let mut run: Vec<Word> = Vec::new();
     for word in words {
-        if !word.text.chars().any(is_cjk) {
-            out.push(word);
-            continue;
+        let chinese = word.text.chars().any(is_cjk);
+        let apart = run.last().is_some_and(|last| {
+            word.start - last.end >= crate::words::PAUSE
+                || last.text.trim_end().ends_with(['，', '。', '！', '？', '；', ',', '.', '!', '?'])
+        });
+        if !chinese || apart {
+            flush(&mut run, &mut out);
         }
-        let text = taiwan_text(word.text.trim());
-        let pieces = cut(&text);
-        let total: usize = pieces.iter().map(|p| weight(p)).sum::<usize>().max(1);
-        let span = (word.end - word.start).max(0.0);
-        let mut done = 0usize;
-        for piece in pieces {
-            let w = weight(&piece);
-            let start = word.start + span * done as f64 / total as f64;
-            done += w;
-            let end = word.start + span * done as f64 / total as f64;
-            out.push(Word {
-                start,
-                end,
-                text: piece,
-                ..word.clone()
-            });
+        if chinese {
+            run.push(word);
+        } else {
+            out.push(word);
         }
     }
+    flush(&mut run, &mut out);
     out
 }
 
-/// How long a piece takes to say, in characters said: punctuation takes
-/// no time.
-fn weight(piece: &str) -> usize {
-    piece.chars().filter(|c| c.is_alphanumeric()).count()
+/// A run of Chinese heard, converted and cut into words.
+fn flush(run: &mut Vec<Word>, out: &mut Vec<Word>) {
+    if run.is_empty() {
+        return;
+    }
+    let words = std::mem::take(run);
+    // Every character with its time: a word's, shared out over the
+    // characters said in it; a mark takes none.
+    let mut chars: Vec<(char, f64, f64)> = Vec::new();
+    for word in &words {
+        let text = word.text.trim();
+        let said = text.chars().filter(|c| c.is_alphanumeric()).count().max(1) as f64;
+        let span = (word.end - word.start).max(0.0);
+        let mut done = 0.0;
+        for c in text.chars().filter(|c| !c.is_whitespace()) {
+            let start = word.start + span * done / said;
+            if c.is_alphanumeric() {
+                done += 1.0;
+            }
+            chars.push((c, start, word.start + span * done / said));
+        }
+    }
+    let text: String = chars.iter().map(|c| c.0).collect();
+    let converted = taiwan_text(&text);
+    let template = &words[0];
+    if converted.chars().count() != chars.len() {
+        // The count changed under conversion: each word converted on its
+        // own keeps its time.
+        for word in &words {
+            out.push(Word {
+                text: taiwan_text(word.text.trim()),
+                ..word.clone()
+            });
+        }
+        return;
+    }
+    let mut at = 0usize;
+    for piece in cut(&converted) {
+        let n = piece.chars().count();
+        let (from, to) = (at, (at + n).min(chars.len()));
+        at = to;
+        if from >= to {
+            continue;
+        }
+        let start = chars[from].1;
+        let end = chars[to - 1].2.max(start);
+        out.push(Word {
+            start,
+            end,
+            text: piece,
+            ..template.clone()
+        });
+    }
+}
+
+/// `text` cut into its words; see `cut`.
+pub fn pieces(text: &str) -> Vec<String> {
+    cut(text)
 }
 
 /// `text` cut into the words a line may break between: jieba's words,

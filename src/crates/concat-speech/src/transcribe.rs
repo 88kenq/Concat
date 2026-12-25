@@ -928,6 +928,10 @@ pub struct TranscribeRequest {
     /// that was found before: it is then not looked for again.
     #[serde(default)]
     pub speech: Option<Vec<(f64, f64)>>,
+    /// The sound is a song: its captions are the lyric's lines, each
+    /// character timed as it is sung; see [`crate::song`].
+    #[serde(default)]
+    pub song: Option<crate::song::SongRequest>,
 }
 
 struct LoadedModel {
@@ -935,6 +939,8 @@ struct LoadedModel {
     /// Loaded for the GPU; the measurement in the tests also runs one on
     /// the CPU, which is what most machines that run Concat have.
     gpu: bool,
+    /// Loaded to time each token by its cross-attention (DTW), for a song.
+    dtw: bool,
     context: WhisperContext,
 }
 
@@ -1256,7 +1262,7 @@ impl Transcriber {
                 Some(request.model_id.clone())
             };
             if let Some(id) = listener {
-                let context = load_whisper(&mut loaded, dirs, &id, gpu, &mut progress)?;
+                let context = load_whisper(&mut loaded, dirs, &id, gpu, request.song.is_some(), &mut progress)?;
                 language = Some(if context.is_multilingual() {
                     let mut state = context
                         .create_state()
@@ -1287,7 +1293,14 @@ impl Transcriber {
         } else {
             request.model_id.clone()
         };
-        let context = load_whisper(&mut loaded, dirs, &whisper_id, gpu, &mut progress)?;
+        let context = load_whisper(
+            &mut loaded,
+            dirs,
+            &whisper_id,
+            gpu,
+            request.song.is_some(),
+            &mut progress,
+        )?;
         let mut state = context
             .create_state()
             .map_err(|error| format!("could not start transcribing: {error}"))?;
@@ -1323,6 +1336,11 @@ impl Transcriber {
         // Whisper writes Chinese the way its prompt does: a Traditional
         // one, with punctuation, is what it then writes, before the
         // characters are set right in `zh`.
+        //
+        // A song's known lyrics are not given as the prompt: whisper takes
+        // a prompt for what was already said, and prompted with a song's
+        // first lines it went on from after them, the first lines never
+        // heard (measured: five phrases prompted, two written).
         if language.starts_with("zh") {
             params.set_initial_prompt("以下是台灣的繁體中文，句子有標點符號。");
         }
@@ -1413,6 +1431,7 @@ impl Transcriber {
                         bytes: token.to_bytes().ok()?.to_vec(),
                         t0: data.t0,
                         t1: data.t1,
+                        dtw: data.t_dtw,
                         p: data.p,
                     })
                 })
@@ -1451,6 +1470,19 @@ impl Transcriber {
         } else {
             lines
         };
+        // A song's captions are its own lines, each character at its own
+        // time; see `song`.
+        if let Some(song) = &request.song {
+            let heard = crate::song::units(&lines, language.starts_with("zh"));
+            let mut sung = match song.lyrics.as_deref().filter(|l| !l.trim().is_empty()) {
+                Some(lyrics) => crate::song::align(lyrics, &heard),
+                None => crate::song::phrases(heard),
+            };
+            if song.isolated {
+                crate::song::snap(&mut sung, &crate::song::voiced(&samples));
+            }
+            return Ok(crate::song::segments(sung));
+        }
         // Laid out as every recogniser's words are.
         let words: Vec<Word> = lines.into_iter().flat_map(|line| line.words).collect();
         // Chinese in Taiwan's characters, cut into real words.
@@ -1509,26 +1541,51 @@ fn load_whisper<'a>(
     dirs: &AppDirs,
     id: &str,
     gpu: bool,
+    dtw: bool,
     progress: &mut dyn FnMut(JobStage),
 ) -> Result<&'a WhisperContext, Halt> {
+    let dtw = dtw && dtw_preset(id).is_some();
     if loaded
         .as_ref()
-        .is_none_or(|model| model.id != id || model.gpu != gpu)
+        .is_none_or(|model| model.id != id || model.gpu != gpu || model.dtw != dtw)
     {
         progress(JobStage::Loading);
         cpu_backend()?;
         let path = model_file(dirs, id)?;
         let mut context_params = WhisperContextParameters::default();
         context_params.use_gpu(gpu);
+        if dtw && let Some(model_preset) = dtw_preset(id) {
+            context_params.dtw_parameters(whisper_rs::DtwParameters {
+                mode: whisper_rs::DtwMode::ModelPreset { model_preset },
+                ..Default::default()
+            });
+        }
         let context = WhisperContext::new_with_params(&path, context_params)
             .map_err(|error| format!("could not load the model: {error}"))?;
         *loaded = Some(LoadedModel {
             id: id.to_owned(),
             gpu,
+            dtw,
             context,
         });
     }
     Ok(&loaded.as_ref().expect("model loaded above").context)
+}
+
+/// The attention heads that time model `id`'s tokens, where whisper.cpp
+/// knows them.
+fn dtw_preset(id: &str) -> Option<whisper_rs::DtwModelPreset> {
+    use whisper_rs::DtwModelPreset as Preset;
+    Some(match id {
+        "tiny.en" => Preset::TinyEn,
+        "tiny" => Preset::Tiny,
+        "base.en" => Preset::BaseEn,
+        "base" => Preset::Base,
+        "small.en" => Preset::SmallEn,
+        "small" => Preset::Small,
+        "large-v3-turbo" | "large-v3-turbo-q5_0" => Preset::LargeV3Turbo,
+        _ => return None,
+    })
 }
 
 /// Whether whisper model `id` is on disk.
@@ -1704,7 +1761,51 @@ struct HeardToken {
     bytes: Vec<u8>,
     t0: i64,
     t1: i64,
+    /// When the token has been said, by its cross-attention (DTW), in
+    /// centiseconds of what whisper heard; negative where that was not
+    /// worked out.
+    dtw: i64,
     p: f32,
+}
+
+/// Each token's start and end, in centiseconds of what whisper heard. By
+/// whisper's own guess (`t0`, `t1`) as a rule. For a song the model is
+/// loaded to time tokens by where its attention was as it wrote each
+/// (`dtw`: the moment a token has been said and the next begins), which
+/// follows a held note where the guess shares a line's time out evenly:
+/// then a token runs from the one before it to its own moment, the first
+/// from where whisper starts the line.
+fn token_times(tokens: &[HeardToken]) -> Vec<(i64, i64)> {
+    let timed = !tokens.is_empty()
+        && tokens.iter().all(|token| token.dtw >= 0)
+        && tokens.windows(2).all(|pair| pair[1].dtw >= pair[0].dtw)
+        && tokens.last().is_some_and(|last| last.dtw > tokens[0].dtw);
+    if !timed {
+        return tokens
+            .iter()
+            .map(|token| (token.t0, token.t1.max(token.t0)))
+            .collect();
+    }
+    // A mark is not said: it takes no time, and the silence whisper's
+    // attention spends on it belongs to neither word beside it.
+    let mut start = tokens[0].t0.min(tokens[0].dtw);
+    let mut said = start;
+    tokens
+        .iter()
+        .map(|token| {
+            let mark = !String::from_utf8_lossy(&token.bytes)
+                .chars()
+                .any(|c| c.is_alphanumeric() || c == char::REPLACEMENT_CHARACTER);
+            let times = if mark {
+                (said, said)
+            } else {
+                said = token.dtw.max(start);
+                (start, said)
+            };
+            start = token.dtw;
+            times
+        })
+        .collect()
 }
 
 /// Whisper's tokens as words: a token that starts with a space starts a
@@ -1716,27 +1817,32 @@ struct HeardToken {
 /// word with no letter or digit in it ("-", "...") goes with the word
 /// before it.
 fn token_words(tokens: &[HeardToken]) -> Vec<Word> {
+    let times = token_times(tokens);
     // (bytes, start, end, sum of p, tokens)
     let mut pieces: Vec<(Vec<u8>, i64, i64, f32, u32)> = Vec::new();
-    for token in tokens {
-        let starts = token
+    for (token, (t0, t1)) in tokens.iter().zip(times) {
+        let spaced = token
             .bytes
             .first()
             .is_some_and(|byte| byte.is_ascii_whitespace());
+        // A Chinese character is a word of its own, said at its own
+        // moment: it starts one wherever the bytes before it are whole
+        // characters (a rare one comes as two tokens of half its bytes).
+        let chinese = String::from_utf8_lossy(&token.bytes)
+            .chars()
+            .next()
+            .is_some_and(concat_doc::model::is_cjk)
+            && pieces
+                .last()
+                .is_none_or(|piece| std::str::from_utf8(&piece.0).is_ok());
         match pieces.last_mut() {
-            Some(piece) if !starts => {
+            Some(piece) if !spaced && !chinese => {
                 piece.0.extend_from_slice(&token.bytes);
-                piece.2 = piece.2.max(token.t1);
+                piece.2 = piece.2.max(t1);
                 piece.3 += token.p;
                 piece.4 += 1;
             }
-            _ => pieces.push((
-                token.bytes.clone(),
-                token.t0,
-                token.t1.max(token.t0),
-                token.p,
-                1,
-            )),
+            _ => pieces.push((token.bytes.clone(), t0, t1.max(t0), token.p, 1)),
         }
     }
     let mut words: Vec<Word> = Vec::with_capacity(pieces.len());
@@ -1768,10 +1874,13 @@ fn token_words(tokens: &[HeardToken]) -> Vec<Word> {
 /// earlier than the one before, and not all at one moment.
 fn timed_well(words: &[Word], line: &str) -> bool {
     let joined: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+    // By their characters: Chinese is heard a character a word, and
+    // written with no space between.
     let same = joined
-        .join(" ")
-        .split_whitespace()
-        .eq(line.split_whitespace());
+        .iter()
+        .flat_map(|word| word.chars())
+        .filter(|c| !c.is_whitespace())
+        .eq(line.chars().filter(|c| !c.is_whitespace()));
     let ordered = words.windows(2).all(|pair| pair[1].start >= pair[0].start);
     let spread = match (words.first(), words.last()) {
         (Some(first), Some(last)) => last.end > first.start,
@@ -2033,6 +2142,7 @@ mod tests {
             bytes: text.to_vec(),
             t0,
             t1,
+            dtw: -1,
             p: 0.5,
         }
     }
@@ -2120,6 +2230,7 @@ mod tests {
                     model_id,
                     language: std::env::var("CONCAT_CAPTION_LANGUAGE").ok(),
                     speech: None,
+                    song: None,
                 },
                 |_| {},
             )
@@ -2228,6 +2339,7 @@ mod tests {
             model_id: model.to_owned(),
             language: None,
             speech: None,
+            song: None,
         };
         (scratch, dirs, request)
     }
@@ -2687,6 +2799,7 @@ mod accuracy {
                         model_id: model.to_owned(),
                         language,
                         speech: None,
+                        song: None,
                     };
                     // The model's load is timed apart from the work: it is
                     // paid once per session, not per run.
@@ -2787,6 +2900,7 @@ mod real_audio {
                 .unwrap_or_else(|_| "tiny.en".to_owned()),
             language: None,
             speech: None,
+            song: None,
         };
         let started = std::time::Instant::now();
         // CONCAT_TRANSCRIBE_CPU keeps whisper off the GPU, as it runs on

@@ -1827,6 +1827,9 @@ pub struct KtvBallPref {
     pub image: Option<String>,
     pub size: f64,
     pub hop: f64,
+    /// Captions are heard as a song's: the singing parted from the music
+    /// first, the lyric's lines kept, each character timed as it is sung.
+    pub song: bool,
 }
 
 impl Default for KtvBallPref {
@@ -1838,6 +1841,7 @@ impl Default for KtvBallPref {
             image: None,
             size: base.size,
             hop: base.hop,
+            song: true,
         }
     }
 }

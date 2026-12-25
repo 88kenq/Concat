@@ -164,6 +164,9 @@ struct Subject {
     /// the sound in: what the run's timing is kept by.
     model: String,
     windows: f32,
+    /// Heard as a song: what comes back is the lyric's lines, each
+    /// character timed, and is laid as it is.
+    song: bool,
 }
 
 /// Seconds whisper takes over one thirty-second window, per megabyte of
@@ -329,6 +332,7 @@ impl CaptionsPane {
                 }
             }
             CaptionsMsg::Cancel => {
+                concat_speech::vocals::cancel_sung_apart();
                 studio.host.transcriber.cancel();
                 self.running = false;
                 self.queue.clear();
@@ -351,9 +355,14 @@ impl CaptionsPane {
                         };
                         // Each caption with its words timed, where they
                         // were heard.
-                        let layout = caption_layout(studio, self.split);
-                        let lines: Vec<Heard> =
-                            in_split(segments, layout).into_iter().map(heard).collect();
+                        let lines: Vec<Heard> = if subject.song {
+                            // A song's lines are the lyric's: never cut
+                            // again by length.
+                            segments.into_iter().map(heard).collect()
+                        } else {
+                            let layout = caption_layout(studio, self.split);
+                            in_split(segments, layout).into_iter().map(heard).collect()
+                        };
                         let cues = heard_cues(&lines, subject.clip, subject.start, subject.speed);
                         log::info!(
                             "captions: heard {} captions in the clip at {:.2} s",
@@ -905,7 +914,7 @@ impl CaptionsPane {
             .iter()
             .filter(|cue| !cue.words.trim().is_empty())
             .count();
-        let Some(command) = place_captions(cues, look, base.as_ref()) else {
+        let Some(mut command) = place_captions(cues, look, base.as_ref()) else {
             if self.missed > 0 {
                 // Nothing to show for the run, and a reason: the panel
                 // says it, and the notice when the panel is not there to.
@@ -919,6 +928,12 @@ impl CaptionsPane {
             }
             return;
         };
+        // A long line of lyrics in a large style wraps inside the frame.
+        let song = studio.prefs.ktv_ball.as_ref().is_some_and(|pref| pref.song)
+            || !self.text.trim().is_empty();
+        if song && let Command::PlaceCaptions { look, .. } = &mut command {
+            look.title.max_width = 0.92;
+        }
         self.open = false;
         self.message.clear();
         log::info!(
@@ -968,7 +983,14 @@ impl CaptionsPane {
                 .then(|| self.language.clone())
                 .flatten(),
             speech: None,
+            song: None,
         };
+        // A song: with the KTV panel's song switch on, the singing is
+        // parted from the music first and heard alone; with lyrics typed
+        // in, the captions are those lyrics, timed by what is heard.
+        let lyrics = Some(self.text.trim().to_owned()).filter(|text| !text.is_empty());
+        let apart = studio.prefs.ktv_ball.as_ref().is_some_and(|pref| pref.song);
+        let song = apart || lyrics.is_some();
         let dirs = studio.host.dirs.clone();
         let transcriber = Arc::clone(&studio.host.transcriber);
         // The run as the bar lays it out: the sound read in at a few
@@ -1003,6 +1025,7 @@ impl CaptionsPane {
             speed,
             model,
             windows,
+            song,
         });
         self.running = true;
         self.message.clear();
@@ -1014,6 +1037,30 @@ impl CaptionsPane {
                         studio.handle(Msg::Captions(CaptionsMsg::Progress(stage)));
                     });
                 };
+                let mut request = request;
+                if song {
+                    let mut isolated = false;
+                    if apart {
+                        match concat_speech::vocals::sung_apart(
+                            &dirs,
+                            Path::new(&request.path),
+                            request.audio_stream.map(|stream| stream as usize),
+                        ) {
+                            Ok(voice) => {
+                                request.path = voice.to_string_lossy().into_owned();
+                                request.audio_stream = None;
+                                isolated = true;
+                            }
+                            Err(Halt::Cancelled) => return Err(Halt::Cancelled),
+                            // The song as it is, then: heard through its
+                            // music, and timed by whisper alone.
+                            Err(Halt::Failed(error)) => {
+                                log::warn!("captions: the singing was not parted: {error}");
+                            }
+                        }
+                    }
+                    request.song = Some(concat_speech::song::SongRequest { isolated, lyrics });
+                }
                 // In a process of its own where the machine can start one:
                 // whisper failing there costs the captions one run and never
                 // the editor (#673, #736, #715). CONCAT_TRANSCRIBE_IN_PROCESS

@@ -881,6 +881,7 @@ impl TranscriptPane {
                                     .filter(|(start, end)| start < end)
                                     .collect(),
                             ),
+                            song: None,
                         };
                         let (low, share) = ((before + within) / whole, long / whole);
                         let report = move |stage: JobStage| {

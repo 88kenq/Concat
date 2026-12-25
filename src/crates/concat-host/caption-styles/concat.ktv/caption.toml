@@ -15,11 +15,13 @@ en = "A ball hops\nalong the words"
 "zh-Hans" = "小球跟着歌声\n一字一字跳"
 
 [layout]
-chars_per_line = 16
+chars_per_line = 14
 lines = 1
 max_seconds = 5.0
 
 [look]
+# Large: a line of lyrics is read from across a room.
+size = 1.5
 font_weight = 800
 color = "#ffffff"
 outline = "#1b2a6b"

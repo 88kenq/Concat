@@ -32,6 +32,7 @@ pub mod kokoro;
 pub mod parakeet;
 #[cfg(feature = "pocket")]
 pub mod pocket;
+pub mod song;
 pub mod transcribe;
 pub mod tts;
 #[cfg(feature = "isolate")]
