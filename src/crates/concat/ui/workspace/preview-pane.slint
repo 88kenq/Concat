@@ -1428,6 +1428,9 @@ export component PreviewPane inherits Rectangle {
             }
 
             seek-touch := TouchArea {
+                // Left-anchored: a width with no x would centre it, and
+                // the pointer would then read short by half the volume.
+                x: 0px;
                 width: seek-bar.pad * 2 + seek-bar.run;
                 mouse-cursor: pointer;
                 function go() {
