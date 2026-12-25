@@ -1,0 +1,50 @@
+format = 2
+
+[effect]
+id = "concat.remove-watermark"
+name = "去水印 Remove Watermark"
+version = 1
+kind = "effect"
+category = "Blur"
+order = 1
+aliases = ["remove-watermark", "delogo", "watermark"]
+description = "框住水印或台標，用四周的畫面把它填平。Fills a boxed logo from the picture around it."
+
+[[param]]
+key = "left"
+label = "左邊位置 Left"
+min = 0
+max = 100
+default = 78
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "top"
+label = "上邊位置 Top"
+min = 0
+max = 100
+default = 4
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "width"
+label = "寬度 Width"
+min = 1
+max = 100
+default = 18
+step = 0.5
+unit = "%"
+
+[[param]]
+key = "height"
+label = "高度 Height"
+min = 1
+max = 100
+default = 10
+step = 0.5
+unit = "%"
+
+[wgsl]
+entry = "effect.wgsl"
