@@ -1479,9 +1479,9 @@ impl Transcriber {
                 None => crate::song::phrases(heard),
             };
             if song.isolated {
-                // A typed space is a pause the singer makes: the character
-                // after it waits for the singing to pick up again.
-                crate::song::pauses(&mut sung, &crate::song::loudness(&samples));
+                // Each character on the syllable it is, by the singing
+                // itself: a pause the singer makes is a pause on screen.
+                crate::song::beats(&mut sung, &crate::song::loudness(&samples));
                 crate::song::snap(&mut sung, &crate::song::voiced(&samples));
             }
             return Ok(crate::song::segments(sung));

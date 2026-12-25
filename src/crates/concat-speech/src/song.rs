@@ -578,10 +578,8 @@ pub fn loudness(pcm16k: &[f32]) -> Vec<f32> {
 
 /// The spans sung, in seconds, by the loudness of the singing alone: a
 /// frame is sung when it is over a tenth of how loud the song is when
-/// loud, and over a quarter of the loudest within a second of it - so a
-/// breath between two loud phrases is a silence, though an echo still
-/// rings in it. A gap under 0.1 s is a consonant, not a silence; a burst
-/// under 80 ms is not singing.
+/// loud. A gap under 0.15 s is a consonant, not a silence; a burst under
+/// 80 ms is not singing. The syllables inside a span are `onsets`'.
 pub fn voiced(pcm16k: &[f32]) -> Vec<(f64, f64)> {
     let loud = loudness(pcm16k);
     let frames = loud.len();
@@ -595,14 +593,7 @@ pub fn voiced(pcm16k: &[f32]) -> Vec<(f64, f64)> {
         return Vec::new();
     }
     let floor = top * 0.1;
-    let over: Vec<bool> = (0..frames)
-        .map(|f| {
-            let near = loud[f.saturating_sub(100)..(f + 100).min(frames)]
-                .iter()
-                .fold(0.0f32, |a, b| a.max(*b));
-            loud[f] > floor && loud[f] > near * 0.25
-        })
-        .collect();
+    let over: Vec<bool> = loud.iter().map(|level| *level > floor).collect();
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut open: Option<usize> = None;
     for (f, sung) in over.iter().enumerate() {
@@ -621,7 +612,7 @@ pub fn voiced(pcm16k: &[f32]) -> Vec<(f64, f64)> {
     let mut merged: Vec<(usize, usize)> = Vec::new();
     for span in spans {
         match merged.last_mut() {
-            Some(last) if span.0 - last.1 < 10 => last.1 = span.1,
+            Some(last) if span.0 - last.1 < 15 => last.1 = span.1,
             _ => merged.push(span),
         }
     }
@@ -704,6 +695,196 @@ pub fn pauses(lines: &mut [Line], loud: &[f32]) {
             }
             let previous = &mut line.units[k - 1];
             previous.end = previous.end.min(onset).max(previous.start);
+        }
+    }
+}
+
+/// Where a syllable starts in the singing alone: the loudness dips
+/// between two syllables and rises into the next, and that rise is the
+/// instant a listener hears it begin. Each as (seconds, how long the
+/// silence before it was).
+pub fn onsets(loud: &[f32]) -> Vec<(f64, f64)> {
+    let n = loud.len();
+    if n < 40 {
+        return Vec::new();
+    }
+    let mut sorted = loud.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let top = sorted[(n * 95 / 100).min(n - 1)];
+    if top <= 1.0e-4 {
+        return Vec::new();
+    }
+    let peak = |range: &[f32]| range.iter().fold(0.0f32, |a, b| a.max(*b));
+    let mut found: Vec<(f64, f64)> = Vec::new();
+    for f in 15..n - 16 {
+        let low = loud[f];
+        if loud[f - 3..=f + 3].iter().any(|level| *level < low) {
+            continue;
+        }
+        let before = peak(&loud[f - 15..f]).max(0.05 * top);
+        let after = peak(&loud[f + 1..f + 16]);
+        // Against the singing around it: a breath in a pause between two
+        // loud phrases is not a syllable.
+        let around = peak(&loud[f.saturating_sub(200)..(f + 200).min(n)]);
+        if low >= 0.7 * before.min(after) || after <= 0.08 * top || after < 0.25 * around {
+            continue;
+        }
+        let rise = low + 0.4 * (after - low);
+        let mut at = f;
+        while at < f + 16 && loud[at] < rise {
+            at += 1;
+        }
+        // The silence the dip is the bottom of: how long the singing
+        // stays under a seventh of its loud level around it.
+        let hush = 0.15 * top;
+        let (mut from, mut to) = (f, f);
+        while from > 0 && loud[from - 1] < hush {
+            from -= 1;
+        }
+        while to + 1 < n && loud[to + 1] < hush {
+            to += 1;
+        }
+        let quiet = if low < hush { to + 1 - from } else { 0 };
+        let onset = (at as f64 * 0.01, quiet as f64 * 0.01);
+        match found.last_mut() {
+            Some(last) if onset.0 - last.0 < 0.07 => {
+                if onset.1 > last.1 {
+                    *last = onset;
+                }
+            }
+            _ => found.push(onset),
+        }
+    }
+    found
+}
+
+/// The lines with each character moved onto the syllable it is: of the
+/// syllable starts heard in the singing alone, the ones that fit the
+/// characters best taken in order - each character near where whisper put
+/// it (a little after: whisper's are early by a tenth of a second or
+/// two), the first of a line and one typed after a space on a start that
+/// follows a silence, the rest on ones that do not. A character no start
+/// fits keeps its place between its neighbours.
+pub fn beats(lines: &mut [Line], loud: &[f32]) {
+    /// How early whisper's character starts run, measured on a song.
+    const EARLY: f64 = 0.12;
+    /// What leaving a character where it was costs, in seconds off.
+    const LEFT: f64 = 0.35;
+    /// The furthest a character is moved.
+    const REACH: f64 = 0.6;
+    let all = onsets(loud);
+    let mut floor = f64::NEG_INFINITY;
+    for index in 0..lines.len() {
+        let next = lines
+            .get(index + 1)
+            .and_then(|line| line.units.first())
+            .map_or(f64::INFINITY, |unit| unit.start);
+        let units = &mut lines[index].units;
+        if units.is_empty() {
+            continue;
+        }
+        let lo = (units[0].start - 0.5).max(floor + 0.08);
+        let hi = (units[units.len() - 1].start + 0.8).min(next - 0.05);
+        let cand: Vec<(f64, f64)> = all
+            .iter()
+            .copied()
+            .filter(|onset| onset.0 >= lo && onset.0 <= hi)
+            .collect();
+        let (n, m) = (units.len(), cand.len());
+        // best[i][j]: the least cost of the first i characters over the
+        // first j starts; how[i][j]: 0 the start passed over, 1 the
+        // character left, 2 the two matched.
+        let width = m + 1;
+        let mut best = vec![f64::INFINITY; (n + 1) * width];
+        let mut how = vec![0u8; (n + 1) * width];
+        for j in 0..=m {
+            best[j] = 0.0;
+        }
+        for i in 1..=n {
+            let unit = &units[i - 1];
+            let breath = unit.gap || i == 1;
+            for j in 0..=m {
+                // A line's first character, and one after a typed space,
+                // are the surest: they start where a silence ends.
+                let mut cost = best[(i - 1) * width + j] + if breath { LEFT * 3.0 } else { LEFT };
+                let mut by = 1u8;
+                if j > 0 {
+                    if best[i * width + j - 1] < cost {
+                        cost = best[i * width + j - 1];
+                        by = 0;
+                    }
+                    let (onset, quiet) = cand[j - 1];
+                    let off = (onset - (unit.start + EARLY)).abs();
+                    // After a pause whisper can be most of a second out:
+                    // it puts the next character where the last one ended.
+                    if off <= if breath { 1.0 } else { REACH } {
+                        let after = quiet >= 0.12;
+                        let fit = off
+                            + match (breath, after) {
+                                // The longer the silence, the surer.
+                                (true, true) => -quiet.min(0.45),
+                                (true, false) => 0.15,
+                                (false, true) => 0.30,
+                                (false, false) => 0.0,
+                            };
+                        let with = best[(i - 1) * width + j - 1] + fit;
+                        if with < cost {
+                            cost = with;
+                            by = 2;
+                        }
+                    }
+                }
+                best[i * width + j] = cost;
+                how[i * width + j] = by;
+            }
+        }
+        let mut placed: Vec<Option<f64>> = vec![None; n];
+        let (mut i, mut j) = (n, m);
+        while i > 0 {
+            match how[i * width + j] {
+                0 => j -= 1,
+                1 => i -= 1,
+                _ => {
+                    placed[i - 1] = Some(cand[j - 1].0);
+                    i -= 1;
+                    j -= 1;
+                }
+            }
+        }
+        // Those left keep their place between the placed either side.
+        let heard: Vec<f64> = units.iter().map(|unit| unit.start).collect();
+        let mut starts: Vec<f64> = Vec::with_capacity(n);
+        for k in 0..n {
+            if let Some(at) = placed[k] {
+                starts.push(at);
+                continue;
+            }
+            let before = (0..k).rev().find(|q| placed[*q].is_some());
+            let after = (k + 1..n).find(|q| placed[*q].is_some());
+            let at = match (before, after) {
+                (Some(a), Some(b)) => {
+                    let (pa, pb) = (placed[a].unwrap_or(heard[a]), placed[b].unwrap_or(heard[b]));
+                    let share = if heard[b] > heard[a] {
+                        (heard[k] - heard[a]) / (heard[b] - heard[a])
+                    } else {
+                        0.5
+                    };
+                    pa + share * (pb - pa)
+                }
+                (Some(a), None) => placed[a].unwrap_or(heard[a]) + (heard[k] - heard[a]),
+                (None, Some(b)) => placed[b].unwrap_or(heard[b]) - (heard[b] - heard[k]),
+                (None, None) => heard[k],
+            };
+            starts.push(at);
+        }
+        for k in 0..n {
+            let start = starts[k].max(floor);
+            floor = start;
+            units[k].start = start;
+        }
+        for k in 0..n {
+            let until = units.get(k + 1).map_or(f64::INFINITY, |unit| unit.start);
+            units[k].end = units[k].end.max(units[k].start + 0.05).min(until.max(units[k].start));
         }
     }
 }
