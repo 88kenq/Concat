@@ -49,6 +49,9 @@ pub struct Unit {
     pub end: f64,
     /// The singer stops after it: punctuation, or the end of a line heard.
     pub stop: bool,
+    /// A space was typed before it, inside its line: where whoever wrote
+    /// the lyrics out heard the singer pause.
+    pub gap: bool,
 }
 
 /// A line of the song: what is shown, and its units in order. Every unit
@@ -118,6 +121,7 @@ pub fn units(lines: &[Segment], taiwan: bool) -> Vec<Unit> {
                     start: word.start + span * k as f64 / n,
                     end: word.start + span * (k + 1) as f64 / n,
                     stop: piece.0.chars().any(stops),
+                    gap: false,
                 });
             }
         }
@@ -348,14 +352,18 @@ pub fn align(lyrics: &str, heard: &[Unit]) -> Vec<Line> {
     struct Lyric {
         line: usize,
         text: String,
+        gap: bool,
     }
     let texts = lyric_lines(lyrics);
     let mut sung_units: Vec<Lyric> = Vec::new();
     for (line, text) in texts.iter().enumerate() {
-        for (span, _, _) in word_spans(text) {
+        let mut before: Option<u32> = None;
+        for (span, from, to) in word_spans(text) {
             if span.chars().any(char::is_alphanumeric) {
-                sung_units.push(Lyric { line, text: span });
+                let gap = before.is_some_and(|end| from > end);
+                sung_units.push(Lyric { line, text: span, gap });
             }
+            before = Some(to);
         }
     }
     let (n, m) = (sung_units.len(), heard.len());
@@ -535,6 +543,7 @@ pub fn align(lyrics: &str, heard: &[Unit]) -> Vec<Line> {
             start,
             end: end.max(start),
             stop: false,
+            gap: unit.gap,
         });
     }
     lines.retain(|line| !line.units.is_empty());
@@ -551,25 +560,33 @@ const RATE: usize = 16_000;
 /// A frame of the loudness: 10 ms.
 const FRAME: usize = 160;
 
-/// Where singing starts after a silence, in seconds, and the spans sung:
-/// by the loudness of the singing alone, a frame every 10 ms, against a
-/// tenth of how loud it is when loud. A gap under 0.15 s is a consonant,
-/// not a silence; a burst under 80 ms is not singing.
-pub fn voiced(pcm16k: &[f32]) -> Vec<(f64, f64)> {
+/// How loud the sound is, a frame every 10 ms, smoothed over three.
+pub fn loudness(pcm16k: &[f32]) -> Vec<f32> {
     let frames = pcm16k.len() / FRAME;
-    if frames < 10 {
-        return Vec::new();
-    }
-    let mut loud: Vec<f32> = (0..frames)
+    let raw: Vec<f32> = (0..frames)
         .map(|f| {
             let frame = &pcm16k[f * FRAME..(f + 1) * FRAME];
             (frame.iter().map(|s| s * s).sum::<f32>() / FRAME as f32).sqrt()
         })
         .collect();
-    // Smoothed over three frames.
-    let raw = loud.clone();
-    for f in 1..frames - 1 {
+    let mut loud = raw.clone();
+    for f in 1..frames.saturating_sub(1) {
         loud[f] = (raw[f - 1] + raw[f] + raw[f + 1]) / 3.0;
+    }
+    loud
+}
+
+/// The spans sung, in seconds, by the loudness of the singing alone: a
+/// frame is sung when it is over a tenth of how loud the song is when
+/// loud, and over a quarter of the loudest within a second of it - so a
+/// breath between two loud phrases is a silence, though an echo still
+/// rings in it. A gap under 0.1 s is a consonant, not a silence; a burst
+/// under 80 ms is not singing.
+pub fn voiced(pcm16k: &[f32]) -> Vec<(f64, f64)> {
+    let loud = loudness(pcm16k);
+    let frames = loud.len();
+    if frames < 10 {
+        return Vec::new();
     }
     let mut sorted = loud.clone();
     sorted.sort_by(f32::total_cmp);
@@ -577,11 +594,19 @@ pub fn voiced(pcm16k: &[f32]) -> Vec<(f64, f64)> {
     if top <= 1.0e-4 {
         return Vec::new();
     }
-    let threshold = top * 0.1;
+    let floor = top * 0.1;
+    let over: Vec<bool> = (0..frames)
+        .map(|f| {
+            let near = loud[f.saturating_sub(100)..(f + 100).min(frames)]
+                .iter()
+                .fold(0.0f32, |a, b| a.max(*b));
+            loud[f] > floor && loud[f] > near * 0.25
+        })
+        .collect();
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut open: Option<usize> = None;
-    for (f, level) in loud.iter().enumerate() {
-        match (open, *level > threshold) {
+    for (f, sung) in over.iter().enumerate() {
+        match (open, *sung) {
             (None, true) => open = Some(f),
             (Some(from), false) => {
                 spans.push((from, f));
@@ -596,7 +621,7 @@ pub fn voiced(pcm16k: &[f32]) -> Vec<(f64, f64)> {
     let mut merged: Vec<(usize, usize)> = Vec::new();
     for span in spans {
         match merged.last_mut() {
-            Some(last) if span.0 - last.1 < 15 => last.1 = span.1,
+            Some(last) if span.0 - last.1 < 10 => last.1 = span.1,
             _ => merged.push(span),
         }
     }
@@ -606,6 +631,81 @@ pub fn voiced(pcm16k: &[f32]) -> Vec<(f64, f64)> {
         .filter(|(from, to)| to - from >= 8)
         .map(|(from, to)| (seconds(from), seconds(to)))
         .collect()
+}
+
+/// The lines with each character typed after a space moved to where the
+/// singing picks up again after the pause the space stands for: the
+/// quietest moment between the character before it and a second past
+/// where it was heard, when the singing clearly dips there and rises
+/// again, and from it the rise. The characters after it that were said
+/// to start before that are pressed in behind it, in order.
+pub fn pauses(lines: &mut [Line], loud: &[f32]) {
+    let frame = |t: f64| ((t.max(0.0) * RATE as f64) as usize / FRAME).min(loud.len());
+    let seconds = |f: usize| (f * FRAME) as f64 / RATE as f64;
+    for line in lines.iter_mut() {
+        for k in 1..line.units.len() {
+            if !line.units[k].gap {
+                continue;
+            }
+            let before = line.units[k - 1].start;
+            let heard = line.units[k].start;
+            let (from, to) = (frame(before + 0.1), frame(heard + 1.0));
+            if to <= from + 5 {
+                continue;
+            }
+            let Some(low) = (from..to).min_by(|a, b| loud[*a].total_cmp(&loud[*b])) else {
+                continue;
+            };
+            let sung_before = loud[frame(before)..low.max(frame(before) + 1)]
+                .iter()
+                .fold(0.0f32, |a, b| a.max(*b));
+            // The pause may be a long one: up to a second and a half on.
+            let ahead = (low + 150).min(loud.len());
+            let sung_after = loud[low..ahead].iter().fold(0.0f32, |a, b| a.max(*b));
+            // A real pause: well under the singing before it, and the
+            // singing comes back after.
+            if loud[low] > sung_before * 0.6 || sung_after < loud[low] * 1.3 {
+                continue;
+            }
+            let rise = loud[low] + (sung_after - loud[low]) * 0.4;
+            let Some(onset) = (low..ahead).find(|f| loud[*f] >= rise) else {
+                continue;
+            };
+            let onset = seconds(onset);
+            if onset <= before {
+                continue;
+            }
+            // Those from here on said to start before it are pressed in
+            // between it and the next that starts after it.
+            let mut end = k + 1;
+            while end < line.units.len() && line.units[end].start < onset {
+                end += 1;
+            }
+            let until = line
+                .units
+                .get(end)
+                .map_or(onset + STEP * (end - k) as f64, |unit| unit.start)
+                .max(onset);
+            let scale = if until > heard && heard < onset {
+                (until - onset) / (until - heard)
+            } else {
+                0.0
+            };
+            for unit in &mut line.units[k..end] {
+                let start = if heard < onset {
+                    onset + (unit.start - heard).max(0.0) * scale
+                } else if unit.start == heard {
+                    onset
+                } else {
+                    unit.start
+                };
+                unit.start = start;
+                unit.end = unit.end.max(start);
+            }
+            let previous = &mut line.units[k - 1];
+            previous.end = previous.end.min(onset).max(previous.start);
+        }
+    }
 }
 
 /// A silence this long before singing makes its start one to go by.
@@ -812,6 +912,7 @@ mod tests {
                 start: from + each * k as f64,
                 end: from + each * (k + 1) as f64,
                 stop: false,
+                gap: false,
             })
             .collect()
     }
@@ -902,6 +1003,28 @@ mod tests {
         assert!(out[0].end <= out[1].start);
         assert!(out[1].start <= 6.1);
         assert_eq!(out[0].words[0].start, 5.0);
+    }
+
+    #[test]
+    fn a_character_after_a_typed_space_waits_for_the_singing_to_resume() {
+        // Sung 10.0-10.5, a pause, sung again from 11.2; the characters
+        // were heard evenly from 10.0, 0.3 s each.
+        let mut loud = vec![0.01f32; 2000];
+        for level in &mut loud[1000..1050] {
+            *level = 0.5;
+        }
+        for level in &mut loud[1120..1400] {
+            *level = 0.5;
+        }
+        let mut units = heard("誰能夠一生", 10.0, 0.3);
+        units[1].gap = true;
+        let mut lines = vec![Line { text: "誰 能夠一生".into(), units }];
+        pauses(&mut lines, &loud);
+        let starts: Vec<f64> = lines[0].units.iter().map(|u| u.start).collect();
+        assert_eq!(starts[0], 10.0);
+        assert!((starts[1] - 11.2).abs() < 0.03, "{starts:?}");
+        assert!(starts.windows(2).all(|p| p[0] <= p[1]), "{starts:?}");
+        assert!(starts[4] >= 11.2);
     }
 
     #[test]

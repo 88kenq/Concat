@@ -1479,11 +1479,10 @@ impl Transcriber {
                 None => crate::song::phrases(heard),
             };
             if song.isolated {
-                let spans = crate::song::voiced(&samples);
-                crate::song::snap(&mut sung, &spans);
-                crate::song::close_up(&mut sung, Some(&spans));
-            } else {
-                crate::song::close_up(&mut sung, None);
+                // A typed space is a pause the singer makes: the character
+                // after it waits for the singing to pick up again.
+                crate::song::pauses(&mut sung, &crate::song::loudness(&samples));
+                crate::song::snap(&mut sung, &crate::song::voiced(&samples));
             }
             return Ok(crate::song::segments(sung));
         }
