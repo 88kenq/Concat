@@ -54,6 +54,8 @@
   "ktv.low": "低",
   "ktv.high": "高",
   "ktv.choosePicture": "選擇圖片",
+  "ktv.smaller": "字縮小",
+  "ktv.larger": "字放大",
   "ktv.song": "聲音類型",
   "ktv.songOff": "說話",
   "ktv.songOn": "歌曲",

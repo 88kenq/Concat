@@ -54,6 +54,8 @@
   "ktv.low": "Low",
   "ktv.high": "High",
   "ktv.choosePicture": "Choose a picture",
+  "ktv.smaller": "Smaller text",
+  "ktv.larger": "Larger text",
   "ktv.song": "Sound",
   "ktv.songOff": "Speech",
   "ktv.songOn": "Song",

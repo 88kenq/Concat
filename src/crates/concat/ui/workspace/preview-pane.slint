@@ -1369,6 +1369,59 @@ export component PreviewPane inherits Rectangle {
             }
         }
 
+        // ── the seek bar ─────────────────────────────────────────────────
+        // Where the playhead is in the whole of the timeline, as a bar to
+        // press or drag along, the way a player's is.
+        seek-bar := Rectangle {
+            height: 20px;
+            background: Theme.panel;
+            property <length> pad: 12px;
+            property <length> run: Math.max(1px, self.width - 2 * self.pad);
+            property <float> at: root.duration > 0 ? Math.clamp(root.playhead / root.duration, 0, 1) : 0;
+
+            Rectangle {
+                x: seek-bar.pad;
+                y: 8px;
+                width: seek-bar.run;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.line;
+            }
+            Rectangle {
+                x: seek-bar.pad;
+                y: 8px;
+                width: seek-bar.run * seek-bar.at;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+            Rectangle {
+                x: seek-bar.pad + seek-bar.run * seek-bar.at - 6px;
+                y: 4px;
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: Theme.accent;
+            }
+
+            seek-touch := TouchArea {
+                mouse-cursor: pointer;
+                function go() {
+                    root.seek(Math.clamp((self.mouse-x - seek-bar.pad) / seek-bar.run, 0, 1) * root.duration);
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        self.go();
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        self.go();
+                    }
+                }
+            }
+        }
+
         // ── the transport ────────────────────────────────────────────────
         Rectangle {
             height: 46px;

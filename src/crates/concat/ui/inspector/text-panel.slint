@@ -467,6 +467,31 @@ export component TextPanel inherits VerticalLayout {
             changed(v) => { root.set(ClipField.font-size, v); root.commit(); }
         }
 
+        // Smaller and larger by a step, a click each: the left arrow and
+        // the right.
+        Row {
+            label: "";
+            label-width: root.label-w;
+            IconButton {
+                text: "◀";
+                label: I18n.t("ktv.smaller");
+                clicked => {
+                    root.size = Math.max(0.01, root.size - 0.005);
+                    root.set(ClipField.font-size, root.size);
+                    root.commit();
+                }
+            }
+            IconButton {
+                text: "▶";
+                label: I18n.t("ktv.larger");
+                clicked => {
+                    root.size = Math.min(0.5, root.size + 0.005);
+                    root.set(ClipField.font-size, root.size);
+                    root.commit();
+                }
+            }
+        }
+
         // Each caption shows what it does: a bold B, a slanted I, a U and
         // an S wearing their marks. With words selected these four style
         // those words; letter case below is always the whole title's.
