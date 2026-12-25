@@ -33,6 +33,8 @@ pub mod looks;
 pub mod manifest;
 pub mod shader;
 pub mod template;
+mod words;
+pub use words::shown;
 
 mod builtins {
     include!(concat!(env!("OUT_DIR"), "/builtins.rs"));

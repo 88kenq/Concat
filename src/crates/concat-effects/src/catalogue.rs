@@ -259,6 +259,7 @@ impl Package {
         shader: Option<&str>,
         table: Option<(std::path::PathBuf, Arc<Lut>)>,
     ) -> Result<Package, Error> {
+        let manifest = crate::words::spoken(manifest);
         let invalid = |message: String| Error::Invalid {
             id: manifest.effect.id.clone(),
             message,

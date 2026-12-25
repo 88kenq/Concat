@@ -730,6 +730,24 @@ impl Studio {
         let (sound, sound_params) = chain_rows(&filters);
         sync(&models.applied_visual, visual);
         sync(&models.visual_params, visual_params);
+        // The Remove Watermark box, for the monitor to draw and drag.
+        {
+            let mark = app.global::<crate::ui::WatermarkBox>();
+            match effects
+                .iter()
+                .position(|effect| effect.enabled && effect.package.as_str() == "concat.remove-watermark")
+            {
+                Some(index) => {
+                    let effect = effects[index];
+                    mark.set_box_left(doc_view::param_or(effect, "left", 78.0) as f32);
+                    mark.set_box_top(doc_view::param_or(effect, "top", 4.0) as f32);
+                    mark.set_box_width(doc_view::param_or(effect, "width", 18.0) as f32);
+                    mark.set_box_height(doc_view::param_or(effect, "height", 10.0) as f32);
+                    mark.set_index(index as i32);
+                }
+                None => mark.set_index(-1),
+            }
+        }
         sync(
             &models.visual_colours,
             match kind {

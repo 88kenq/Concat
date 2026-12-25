@@ -17,6 +17,19 @@ import { ContextMenu, MenuMetrics, MenuRow } from "../primitives/context-menu.sl
 /// How loud the monitor plays, 0 to 1: the slider by the preview's bar. A
 /// global, set by the window from the preferences. `changed` is told each
 /// step of a drag, and `keep` when it is let go.
+/// The Remove Watermark effect's box on the selected clip, for the monitor
+/// to draw and drag: which link of the chain holds it (-1 for none) and
+/// the box, in percent of the picture.
+export global WatermarkBox {
+    in-out property <int> index: -1;
+    in-out property <float> box-left;
+    in-out property <float> box-top;
+    in-out property <float> box-width: 10;
+    in-out property <float> box-height: 10;
+    callback changed(key: string, value: float);
+    callback commit();
+}
+
 export global MonitorSound {
     in-out property <float> volume: 1;
     /// What the speaker button goes back to after a mute.
@@ -1277,6 +1290,59 @@ export component PreviewPane inherits Rectangle {
                     frame-menu.request-x = self.absolute-position.x - root.absolute-position.x + x;
                     frame-menu.request-y = self.absolute-position.y - root.absolute-position.y + y;
                     root.frame-token += 1;
+                }
+            }
+
+            // The Remove Watermark box: dragged by its body, sized by the
+            // grip in its corner.
+            if WatermarkBox.index >= 0: Rectangle {
+                x: stage.x + stage.width * WatermarkBox.box-left / 100;
+                y: stage.y + stage.height * WatermarkBox.box-top / 100;
+                width: Math.max(10px, stage.width * Math.min(WatermarkBox.box-width, 100 - WatermarkBox.box-left) / 100);
+                height: Math.max(10px, stage.height * Math.min(WatermarkBox.box-height, 100 - WatermarkBox.box-top) / 100);
+                border-width: 1.5px;
+                border-color: Theme.accent;
+                background: #ffffff14;
+
+                TouchArea {
+                    mouse-cursor: move;
+                    moved => {
+                        if (self.pressed) {
+                            WatermarkBox.box-left = Math.clamp(WatermarkBox.box-left + (self.mouse-x - self.pressed-x) / stage.width * 100, 0, 99);
+                            WatermarkBox.box-top = Math.clamp(WatermarkBox.box-top + (self.mouse-y - self.pressed-y) / stage.height * 100, 0, 99);
+                            WatermarkBox.changed("left", WatermarkBox.box-left);
+                            WatermarkBox.changed("top", WatermarkBox.box-top);
+                        }
+                    }
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.up) {
+                            WatermarkBox.commit();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    x: parent.width - 14px;
+                    y: parent.height - 14px;
+                    width: 14px;
+                    height: 14px;
+                    background: Theme.accent;
+                    TouchArea {
+                        mouse-cursor: nwse-resize;
+                        moved => {
+                            if (self.pressed) {
+                                WatermarkBox.box-width = Math.clamp(WatermarkBox.box-width + (self.mouse-x - self.pressed-x) / stage.width * 100, 1, 100);
+                                WatermarkBox.box-height = Math.clamp(WatermarkBox.box-height + (self.mouse-y - self.pressed-y) / stage.height * 100, 1, 100);
+                                WatermarkBox.changed("width", WatermarkBox.box-width);
+                                WatermarkBox.changed("height", WatermarkBox.box-height);
+                            }
+                        }
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.up) {
+                                WatermarkBox.commit();
+                            }
+                        }
+                    }
                 }
             }
 

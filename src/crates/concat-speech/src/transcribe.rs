@@ -1344,6 +1344,14 @@ impl Transcriber {
         if language.starts_with("zh") {
             params.set_initial_prompt("以下是台灣的繁體中文，句子有標點符號。");
         }
+        // A song repeats itself, and a recogniser fed what it just wrote
+        // falls into writing it again: a chorus line set down over an
+        // interlude, then before every line after. Each stretch of a song
+        // is heard on its own.
+        if request.song.is_some() {
+            params.set_no_context(true);
+            params.set_n_max_text_ctx(0);
+        }
         params.set_print_special(false);
         params.set_print_progress(false);
         params.set_print_realtime(false);
@@ -1474,15 +1482,28 @@ impl Transcriber {
         // time; see `song`.
         if let Some(song) = &request.song {
             let heard = crate::song::units(&lines, language.starts_with("zh"));
+            // What the recogniser made of the song, for whoever reads the
+            // log after captions land badly.
+            for line in &lines {
+                log::info!("captions: heard {:.2}-{:.2} · {}", line.start, line.end, line.text);
+            }
             let mut sung = match song.lyrics.as_deref().filter(|l| !l.trim().is_empty()) {
                 Some(lyrics) => crate::song::align(lyrics, &heard),
-                None => crate::song::phrases(heard),
+                None => crate::song::phrases(heard.clone()),
             };
             if song.isolated {
                 // Each character on the syllable it is, by the singing
                 // itself: a pause the singer makes is a pause on screen.
-                crate::song::beats(&mut sung, &crate::song::loudness(&samples));
-                crate::song::snap(&mut sung, &crate::song::voiced(&samples));
+                let spans = crate::song::voiced(&samples);
+                if song.lyrics.as_deref().is_some_and(|lyrics| !lyrics.trim().is_empty())
+                    && std::env::var_os("CONCAT_SONG_NO_SETTLE").is_none()
+                {
+                    crate::song::settle(&mut sung, &heard, &spans);
+                }
+                let loud = crate::song::loudness(&samples);
+                crate::song::beats(&mut sung, &loud);
+                crate::song::snap(&mut sung, &spans);
+                crate::song::spread(&mut sung, &spans, &loud);
             }
             return Ok(crate::song::segments(sung));
         }

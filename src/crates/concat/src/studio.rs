@@ -1740,7 +1740,10 @@ fn shelves(
         });
     }
     (
-        groups.into_iter().map(SharedString::from).collect(),
+        groups
+            .into_iter()
+            .map(|group| SharedString::from(concat_effects::shown(&group)))
+            .collect(),
         entries,
     )
 }

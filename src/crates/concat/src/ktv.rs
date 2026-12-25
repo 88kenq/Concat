@@ -9,7 +9,7 @@ use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Shar
 
 use crate::host::Shell;
 use crate::prefs::KtvBallPref;
-use crate::ui::{App, KtvBall, MonitorSound};
+use crate::ui::{App, Editor, KtvBall, MonitorSound, WatermarkBox};
 
 /// How large captions are laid, smallest to largest, as multiples of the
 /// style's own size.
@@ -183,6 +183,24 @@ pub fn wire(app: &App) {
 /// The monitor's volume: the slider and the speaker button by the
 /// preview's bar, remembered in the preferences.
 pub fn wire_monitor_sound(app: &App) {
+    // The Remove Watermark box dragged on the monitor: the same change the
+    // inspector's knobs make, through the editor's own callbacks.
+    let mark = app.global::<WatermarkBox>();
+    let weak = app.as_weak();
+    mark.on_changed(move |key, value| {
+        if let Some(app) = weak.upgrade() {
+            let index = app.global::<WatermarkBox>().get_index();
+            if index >= 0 {
+                app.global::<Editor>().invoke_chain_set_param(false, index, key, value);
+            }
+        }
+    });
+    let weak = app.as_weak();
+    mark.on_commit(move || {
+        if let Some(app) = weak.upgrade() {
+            app.global::<Editor>().invoke_clip_commit();
+        }
+    });
     let global = app.global::<MonitorSound>();
     global.on_changed(|volume, keep| {
         Shell::with(|shell, _| {

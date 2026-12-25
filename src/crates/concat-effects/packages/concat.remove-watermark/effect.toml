@@ -2,17 +2,17 @@ format = 2
 
 [effect]
 id = "concat.remove-watermark"
-name = "去水印 Remove Watermark"
+name = "Remove Watermark"
 version = 1
 kind = "effect"
 category = "Blur"
 order = 1
 aliases = ["remove-watermark", "delogo", "watermark"]
-description = "框住水印或台標，用四周的畫面把它填平。Fills a boxed logo from the picture around it."
+description = "Fills a boxed logo or watermark from the picture around it."
 
 [[param]]
 key = "left"
-label = "左邊位置 Left"
+label = "Box Left"
 min = 0
 max = 100
 default = 78
@@ -21,7 +21,7 @@ unit = "%"
 
 [[param]]
 key = "top"
-label = "上邊位置 Top"
+label = "Box Top"
 min = 0
 max = 100
 default = 4
@@ -30,7 +30,7 @@ unit = "%"
 
 [[param]]
 key = "width"
-label = "寬度 Width"
+label = "Box Width"
 min = 1
 max = 100
 default = 18
@@ -39,7 +39,7 @@ unit = "%"
 
 [[param]]
 key = "height"
-label = "高度 Height"
+label = "Box Height"
 min = 1
 max = 100
 default = 10

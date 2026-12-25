@@ -555,6 +555,343 @@ pub fn align(lyrics: &str, heard: &[Unit]) -> Vec<Line> {
     lines
 }
 
+/// A silence this long parts two phrases of a song.
+const PHRASE_GAP: f64 = 0.6;
+/// What a character of the lyrics that nothing heard answers to, or one
+/// heard that the lyrics lack, costs a fit: about the half second it takes
+/// to sing one.
+const UNHEARD: f64 = 0.6;
+
+/// The longest run two sequences share in order.
+fn shared(a: &[String], b: &[String]) -> usize {
+    if a.is_empty() || b.is_empty() {
+        return 0;
+    }
+    let mut before = vec![0usize; b.len() + 1];
+    for x in a {
+        let mut row = vec![0usize; b.len() + 1];
+        for (j, y) in b.iter().enumerate() {
+            row[j + 1] = if x == y { before[j] + 1 } else { before[j + 1].max(row[j]) };
+        }
+        before = row;
+    }
+    before[b.len()]
+}
+
+/// The lyrics' lines put on the phrases that were sung. A recogniser that
+/// mishears a stretch, or drifts across a long silence, leaves `align`
+/// with lines squeezed into no time or hung over an interlude; but the
+/// singing itself, parted from the music, says where each phrase starts
+/// and stops. So the lines are dealt to the phrases in order - a phrase
+/// takes one line or several, a line may run over two or three phrases a
+/// breath apart, a phrase with no words (a hum, an ad-lib) may take none -
+/// choosing the deal in which each phrase holds about as many characters
+/// as its length sings and agrees most with what was heard inside it. A
+/// line `align` already put inside its phrase keeps its timing; any other
+/// is timed again from what was heard in that phrase alone, or, with too
+/// little heard there, spread evenly across it for `beats` to set on the
+/// syllables.
+pub fn settle(lines: &mut [Line], heard: &[Unit], spans: &[(f64, f64)]) {
+    // The phrases: spans a breath apart are one.
+    let mut phrases: Vec<(f64, f64)> = Vec::new();
+    for &(start, end) in spans {
+        match phrases.last_mut() {
+            Some(last) if start - last.1 < PHRASE_GAP => last.1 = end,
+            _ => phrases.push((start, end)),
+        }
+    }
+    phrases.retain(|phrase| phrase.1 - phrase.0 > 0.3);
+    let (count, slots) = (lines.len(), phrases.len());
+    if count == 0 || slots == 0 {
+        return;
+    }
+    let texts: Vec<Vec<String>> = lines
+        .iter()
+        .map(|line| line.units.iter().map(|unit| key(&unit.text)).collect())
+        .collect();
+    let within = |phrase: (f64, f64)| -> Vec<usize> {
+        heard
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| {
+                let middle = (unit.start + unit.end) / 2.0;
+                middle >= phrase.0 - 0.3 && middle <= phrase.1 + 0.3
+            })
+            .map(|(index, _)| index)
+            .collect()
+    };
+    let heard_in: Vec<Vec<String>> = phrases
+        .iter()
+        .map(|&phrase| within(phrase).into_iter().map(|index| key(&heard[index].text)).collect())
+        .collect();
+    let lengths: Vec<f64> = phrases.iter().map(|phrase| phrase.1 - phrase.0).collect();
+    let sung_chars: usize = texts.iter().map(Vec::len).sum();
+    if sung_chars == 0 {
+        return;
+    }
+    let rate = sung_chars as f64 / lengths.iter().sum::<f64>();
+    // A phrase too short for its characters cannot be; one long for them
+    // is a held note, a hum, an echo that never dies away, and costs
+    // little.
+    let long = |chars: usize, length: f64| {
+        let sung = chars.max(1) as f64 / rate;
+        if sung > length { 2.0 * length * (sung / length).ln() } else { 0.3 * length * (length / sung).ln() }
+    };
+    let differ = |sung: &[String], heard: &[String]| {
+        UNHEARD * (sung.len() + heard.len() - 2 * shared(sung, heard)) as f64
+    };
+
+    // A line of a word or two that was heard nowhere in the song - an "oh"
+    // this take leaves out - is not sung: given a phrase it would take the
+    // first syllable of the line that is.
+    let all_heard: std::collections::HashSet<String> = heard.iter().map(|unit| key(&unit.text)).collect();
+    let ghost: Vec<bool> = texts
+        .iter()
+        .map(|text| text.len() <= 2 && !heard.is_empty() && text.iter().all(|key| !all_heard.contains(key)))
+        .collect();
+
+    #[derive(Clone, Copy)]
+    enum Deal {
+        Skip,
+        Unsung,
+        Lines(usize),
+        Over(usize),
+    }
+    let at = |line: usize, slot: usize| line * (slots + 1) + slot;
+    let mut best = vec![f64::INFINITY; (count + 1) * (slots + 1)];
+    let mut how: Vec<Option<Deal>> = vec![None; (count + 1) * (slots + 1)];
+    best[at(0, 0)] = 0.0;
+    for line in 0..=count {
+        for slot in 0..=slots {
+            let so_far = best[at(line, slot)];
+            if !so_far.is_finite() {
+                continue;
+            }
+            // A word of the lyrics nobody sang takes no phrase.
+            if line < count && ghost[line] {
+                if so_far < best[at(line + 1, slot)] {
+                    best[at(line + 1, slot)] = so_far;
+                    how[at(line + 1, slot)] = Some(Deal::Unsung);
+                }
+                continue;
+            }
+            if slot == slots {
+                continue;
+            }
+            // The phrase takes no line.
+            let cost = so_far + lengths[slot] * 0.4 + 0.5 + UNHEARD * heard_in[slot].len() as f64;
+            if cost < best[at(line, slot + 1)] {
+                best[at(line, slot + 1)] = cost;
+                how[at(line, slot + 1)] = Some(Deal::Skip);
+            }
+            // It takes the next one, two, ... lines.
+            let mut group: Vec<String> = Vec::new();
+            for take in 1..=count - line {
+                if line + take > count || ghost[line + take - 1] {
+                    break;
+                }
+                group.extend(texts[line + take - 1].iter().cloned());
+                let cost = so_far + long(group.len(), lengths[slot]) + differ(&group, &heard_in[slot]);
+                if cost < best[at(line + take, slot + 1)] {
+                    best[at(line + take, slot + 1)] = cost;
+                    how[at(line + take, slot + 1)] = Some(Deal::Lines(take));
+                }
+            }
+            // The next line runs over this phrase and the one or two after.
+            if line < count {
+                let mut length = lengths[slot];
+                let mut over: Vec<String> = heard_in[slot].clone();
+                for more in 2..=3 {
+                    let last = slot + more - 1;
+                    if last >= slots || phrases[last].0 - phrases[last - 1].1 > 2.0 {
+                        break;
+                    }
+                    length += lengths[last];
+                    over.extend(heard_in[last].iter().cloned());
+                    let cost = so_far + long(texts[line].len(), length) + differ(&texts[line], &over) + 0.3;
+                    if cost < best[at(line + 1, slot + more)] {
+                        best[at(line + 1, slot + more)] = cost;
+                        how[at(line + 1, slot + more)] = Some(Deal::Over(more));
+                    }
+                }
+            }
+        }
+    }
+    if !best[at(count, slots)].is_finite() {
+        return;
+    }
+    // Each deal as (first line, lines, window).
+    let mut deals: Vec<(usize, usize, (f64, f64))> = Vec::new();
+    let mut unsung: Vec<usize> = Vec::new();
+    let (mut line, mut slot) = (count, slots);
+    while line > 0 || slot > 0 {
+        match how[at(line, slot)] {
+            Some(Deal::Skip) => slot -= 1,
+            Some(Deal::Unsung) => {
+                line -= 1;
+                unsung.push(line);
+            }
+            Some(Deal::Lines(take)) => {
+                deals.push((line - take, take, phrases[slot - 1]));
+                line -= take;
+                slot -= 1;
+            }
+            Some(Deal::Over(more)) => {
+                deals.push((line - 1, 1, (phrases[slot - more].0, phrases[slot - 1].1)));
+                line -= 1;
+                slot -= more;
+            }
+            None => return,
+        }
+    }
+    deals.reverse();
+    // Only what `align` plainly got wrong is timed again: a line squeezed
+    // into no time, or laid mostly over silence - and, since one such line
+    // pushes its neighbours off their phrases, the lines beside it that
+    // are not on the phrase they were dealt.
+    let silent = |at: f64| !phrases.iter().any(|phrase| at >= phrase.0 - 0.3 && at <= phrase.1 + 0.3);
+    let broken = |line: &Line| {
+        let units = &line.units;
+        if units.is_empty() {
+            return false;
+        }
+        let from = units[0].start;
+        let to = units[units.len() - 1].end;
+        let squeezed = units.len() >= 3 && to - from < 0.12 * units.len() as f64;
+        let quiet = units.iter().filter(|unit| silent(unit.start)).count();
+        squeezed || quiet * 2 > units.len()
+    };
+    let off = |group: &[Line], window: (f64, f64)| {
+        let ordered = group.windows(2).all(|pair| match (pair[0].units.last(), pair[1].units.first()) {
+            (Some(a), Some(b)) => a.start <= b.start,
+            _ => true,
+        });
+        let inside = group.iter().all(|line| {
+            line.units.first().is_none_or(|unit| unit.start >= window.0 - 0.5)
+                && line.units.last().is_none_or(|unit| unit.end <= window.1 + 0.5)
+        });
+        !(ordered && inside)
+    };
+    // A deal the hearing bears out - most of its lines' characters heard
+    // inside its phrase - is one to hold a line to.
+    let borne_out = |first: usize, take: usize, window: (f64, f64)| {
+        let sung: Vec<String> = texts[first..first + take].iter().flatten().cloned().collect();
+        let near: Vec<String> = within(window).into_iter().map(|index| key(&heard[index].text)).collect();
+        !sung.is_empty() && shared(&sung, &near) * 5 >= sung.len() * 3
+    };
+    let mut again: Vec<bool> = deals
+        .iter()
+        .map(|&(first, take, window)| {
+            let group = &lines[first..first + take];
+            group.iter().any(|line| broken(line)) || (off(group, window) && borne_out(first, take, window))
+        })
+        .collect();
+    loop {
+        let mut grew = false;
+        for index in 0..deals.len() {
+            if again[index] {
+                continue;
+            }
+            let beside = (index > 0 && again[index - 1]) || (index + 1 < deals.len() && again[index + 1]);
+            let (first, take, window) = deals[index];
+            if beside && off(&lines[first..first + take], window) {
+                again[index] = true;
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for (index, &(first, take, window)) in deals.iter().enumerate() {
+        if !again[index] {
+            continue;
+        }
+        let inside = |units: &[Unit]| {
+            units.first().is_none_or(|unit| unit.start >= window.0 - 0.5)
+                && units.last().is_none_or(|unit| unit.end <= window.1 + 0.5)
+        };
+        let group = &lines[first..first + take];
+        let chars: usize = group.iter().map(|line| line.units.len()).sum();
+        if chars == 0 {
+            continue;
+        }
+        // Again, from what was heard in this phrase alone, when enough was.
+        let near: Vec<Unit> = within(window).into_iter().map(|index| heard[index].clone()).collect();
+        if near.len() * 2 >= chars {
+            let lyrics = group.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n");
+            let timed = align(&lyrics, &near);
+            if timed.len() == take && timed.iter().zip(group).all(|(new, old)| new.units.len() == old.units.len()) {
+                for (old, new) in lines[first..first + take].iter_mut().zip(timed) {
+                    for (unit, timed) in old.units.iter_mut().zip(new.units) {
+                        unit.start = timed.start;
+                        unit.end = timed.end;
+                    }
+                }
+            }
+        }
+        // The lines that hold: on the phrase, in order, with time to be
+        // sung in. Each run of the others takes the stretch between the
+        // lines that hold either side of it, evenly, for `beats` to set on
+        // the syllables.
+        let group = &lines[first..first + take];
+        let mut holds = vec![false; take];
+        let mut floor = window.0 - 0.5;
+        for (at, line) in group.iter().enumerate() {
+            let starts = line.units.first().map_or(floor, |unit| unit.start);
+            if !line.units.is_empty() && !broken(line) && inside(&line.units) && starts >= floor {
+                holds[at] = true;
+                floor = line.units.last().map_or(floor, |unit| unit.start);
+            }
+        }
+        let mut at = 0;
+        while at < take {
+            if holds[at] {
+                at += 1;
+                continue;
+            }
+            let from = at;
+            while at < take && !holds[at] {
+                at += 1;
+            }
+            let lo = if from == 0 {
+                window.0
+            } else {
+                lines[first + from - 1].units.last().map_or(window.0, |unit| unit.start + 0.5)
+            };
+            let hi = if at == take {
+                window.1
+            } else {
+                lines[first + at].units.first().map_or(window.1, |unit| unit.start)
+            };
+            let run: usize = lines[first + from..first + at].iter().map(|line| line.units.len()).sum();
+            let (lo, hi) = if hi - lo >= 0.15 * run as f64 { (lo, hi) } else { (lo.min(hi - 0.15 * run as f64).max(window.0), hi) };
+            let each = ((hi - lo) / run.max(1) as f64).max(0.01);
+            let mut index = 0;
+            for line in &mut lines[first + from..first + at] {
+                for unit in &mut line.units {
+                    unit.start = lo + each * index as f64;
+                    unit.end = unit.start + each * 0.9;
+                    index += 1;
+                }
+            }
+        }
+    }
+    // What was not sung shows for a moment after the line before it.
+    unsung.sort_unstable();
+    for index in unsung {
+        let from = match index.checked_sub(1).and_then(|before| lines[before].units.last()) {
+            Some(last) => last.end,
+            None => lines[index].units.first().map_or(0.0, |unit| unit.start),
+        };
+        for (step, unit) in lines[index].units.iter_mut().enumerate() {
+            unit.start = from + 0.3 * step as f64;
+            unit.end = unit.start + 0.3;
+        }
+    }
+}
+
+
 /// The rate the sound is heard at.
 const RATE: usize = 16_000;
 /// A frame of the loudness: 10 ms.
@@ -897,6 +1234,8 @@ const FORWARD: f64 = 2.5;
 /// A character said to start this long after singing began, with none
 /// starting at it, began with it.
 const BACK: f64 = 0.45;
+/// The same for the first character of a line.
+const BACK_LEAD: f64 = 1.2;
 
 /// The lines with their characters moved onto where the singing starts,
 /// by `spans` - the spans sung, of the singing alone. A character said to
@@ -917,6 +1256,10 @@ pub fn snap(lines: &mut [Line], spans: &[(f64, f64)]) {
     let mut starts: Vec<f64> = lines
         .iter()
         .flat_map(|line| line.units.iter().map(|unit| unit.start))
+        .collect();
+    let leads: Vec<bool> = lines
+        .iter()
+        .flat_map(|line| (0..line.units.len()).map(|at| at == 0))
         .collect();
     let n = starts.len();
     // Out of the silences, forward: those said to start in one silence
@@ -952,8 +1295,10 @@ pub fn snap(lines: &mut [Line], spans: &[(f64, f64)]) {
         if starts.iter().any(|t| (t - onset).abs() <= 0.05) {
             continue;
         }
+        // A line's first character has nothing before it to have been
+        // sung there instead: it reaches further back.
         if let Some(k) = starts.iter().position(|t| *t > *onset)
-            && starts[k] - onset <= BACK
+            && starts[k] - onset <= if leads[k] { BACK_LEAD } else { BACK }
         {
             starts[k] = *onset;
         }
@@ -1227,5 +1572,148 @@ mod tests {
         let spans = voiced(&pcm);
         assert_eq!(spans.len(), 1);
         assert!((spans[0].0 - 1.0).abs() < 0.03 && (spans[0].1 - 2.0).abs() < 0.03);
+    }
+}
+
+/// Characters a recogniser put on one instant, set apart. Its timing of a
+/// run of characters sometimes collapses onto a single moment - the first
+/// three of a line, the last four - and nothing sung is simultaneous. Each
+/// such run is laid over the stretch it can only have been sung in: from
+/// where the phrase starts, or just after the character before it, to the
+/// next character timed apart, or the end of the phrase; on the syllables
+/// heard in that stretch when there are enough of them, evenly otherwise.
+pub fn spread(lines: &mut [Line], spans: &[(f64, f64)], loud: &[f32]) {
+    const SAME: f64 = 0.06;
+    let syllables: Vec<f64> = onsets(loud).into_iter().map(|(at, _)| at).collect();
+    let span_of = |at: f64| spans.iter().copied().find(|span| at >= span.0 - 0.05 && at <= span.1 + 0.05);
+    let mut before_line: Option<f64> = None;
+    for line in lines.iter_mut() {
+        let count = line.units.len();
+        let mut from = 0;
+        while from < count {
+            let mut to = from;
+            while to + 1 < count && line.units[to + 1].start - line.units[to].start < SAME {
+                to += 1;
+            }
+            let run = to - from + 1;
+            if run < 2 {
+                from = to + 1;
+                continue;
+            }
+            let here = line.units[from].start;
+            let span = span_of(here);
+            // Where the run may start.
+            let lo = if from > 0 {
+                (line.units[from - 1].start + 0.25).min(here)
+            } else {
+                match span {
+                    Some(span) if before_line.is_none_or(|before| before < span.0) => span.0.min(here),
+                    _ => here,
+                }
+            };
+            // Where the character after it starts, or the singing stops.
+            let hi = if to + 1 < count {
+                line.units[to + 1].start
+            } else {
+                match span {
+                    Some(span) if span.1 > here + 0.1 => span.1,
+                    _ => here + 0.3 * run as f64,
+                }
+            };
+            if hi - lo < 0.05 * run as f64 {
+                from = to + 1;
+                continue;
+            }
+            let each = (hi - lo) / run as f64;
+            let mut starts: Vec<f64> = (0..run).map(|step| lo + each * step as f64).collect();
+            // On the syllables in the stretch, when it holds enough: each
+            // character on the nearest one still free that leaves the rest
+            // theirs.
+            let inside: Vec<f64> =
+                syllables.iter().copied().filter(|at| *at >= lo - 0.05 && *at < hi - 0.05).collect();
+            if inside.len() >= run {
+                let mut next = 0;
+                for (step, start) in starts.iter_mut().enumerate() {
+                    let last = inside.len() - (run - step);
+                    let mut pick = next;
+                    for index in next..=last {
+                        if (inside[index] - *start).abs() < (inside[pick] - *start).abs() {
+                            pick = index;
+                        }
+                    }
+                    *start = inside[pick];
+                    next = pick + 1;
+                }
+            }
+            for (step, unit) in line.units[from..=to].iter_mut().enumerate() {
+                unit.start = starts[step];
+                unit.end = if step + 1 < run { starts[step + 1] } else { hi.max(starts[step] + 0.05) };
+            }
+            if from > 0 && line.units[from - 1].end > starts[0] {
+                line.units[from - 1].end = starts[0];
+            }
+            from = to + 1;
+        }
+        before_line = line.units.last().map(|unit| unit.start).or(before_line);
+    }
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use super::*;
+
+    fn line(text: &str, start: f64, each: f64) -> Line {
+        let units = text
+            .chars()
+            .enumerate()
+            .map(|(index, c)| Unit {
+                text: c.to_string(),
+                start: start + each * index as f64,
+                end: start + each * (index + 1) as f64,
+                stop: false,
+                gap: false,
+            })
+            .collect();
+        Line { text: text.to_owned(), units }
+    }
+
+    #[test]
+    fn lines_a_bad_hearing_squeezed_land_on_the_phrases_sung() {
+        // Three phrases sung; nothing heard; the second and third lines
+        // squeezed into the end of the first.
+        let mut lines = vec![
+            line("如果命運可以訂做", 0.2, 0.45),
+            line("就算我以後變囉嗦", 3.9, 0.01),
+            line("就算我老了有病痛", 4.0, 0.01),
+        ];
+        let spans = [(0.0, 4.0), (10.0, 14.0), (20.0, 24.0)];
+        settle(&mut lines, &[], &spans);
+        assert!(lines[0].units[0].start < 1.0, "the first stays");
+        assert!((10.0..11.0).contains(&lines[1].units[0].start), "{:?}", lines[1].units[0]);
+        assert!(lines[1].units.last().unwrap().end <= 14.0);
+        assert!((20.0..21.0).contains(&lines[2].units[0].start), "{:?}", lines[2].units[0]);
+    }
+
+    #[test]
+    fn lines_already_on_their_phrases_keep_their_timing() {
+        let mut lines = vec![line("如果命運可以訂做", 0.2, 0.45), line("就算我以後變囉嗦", 10.3, 0.4)];
+        let before = lines.clone();
+        settle(&mut lines, &[], &[(0.0, 4.0), (10.0, 14.0)]);
+        assert_eq!(lines, before);
+    }
+
+    #[test]
+    fn what_was_heard_settles_which_phrase_a_chorus_line_is_in() {
+        // Two phrases of one length; by length alone either deal fits.
+        // What was heard says the long one holds two lines.
+        let heard: Vec<Unit> = line("我想你還是會照顧我到最後隱藏最弱不眠不休", 30.0, 0.6).units;
+        let mut lines = vec![
+            line("我想你還是會照顧我到最後", 30.0, 0.01),
+            line("隱藏最弱不眠不休", 30.2, 0.01),
+            line("嘴巴上彼此嫌麻煩", 30.4, 0.01),
+        ];
+        settle(&mut lines, &heard, &[(30.0, 42.5), (44.0, 48.0)]);
+        assert!(lines[1].units[0].start > 35.0 && lines[1].units[0].start < 42.0, "{:?}", lines[1].units[0]);
+        assert!(lines[2].units[0].start >= 44.0, "{:?}", lines[2].units[0]);
     }
 }
