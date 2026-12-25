@@ -1479,7 +1479,11 @@ impl Transcriber {
                 None => crate::song::phrases(heard),
             };
             if song.isolated {
-                crate::song::snap(&mut sung, &crate::song::voiced(&samples));
+                let spans = crate::song::voiced(&samples);
+                crate::song::snap(&mut sung, &spans);
+                crate::song::close_up(&mut sung, Some(&spans));
+            } else {
+                crate::song::close_up(&mut sung, None);
             }
             return Ok(crate::song::segments(sung));
         }

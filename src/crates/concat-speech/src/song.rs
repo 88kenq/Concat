@@ -703,6 +703,63 @@ pub fn snap(lines: &mut [Line], spans: &[(f64, f64)]) {
     }
 }
 
+/// The lines with a space between two Chinese characters kept only where
+/// the singer pauses: lyrics are often typed with spaces that are not sung
+/// ("誰 能夠一生相擁"), and a gap on screen where the voice runs on reads
+/// as a mistake. By `spans` - the spans sung, of the singing alone - two
+/// characters in one span are sung together; without them, by the time
+/// between the two.
+pub fn close_up(lines: &mut [Line], spans: Option<&[(f64, f64)]>) {
+    for line in lines.iter_mut() {
+        let chars: Vec<char> = line.text.chars().collect();
+        let mut text = String::with_capacity(line.text.len());
+        // The unit each sung character belongs to, counted as they come.
+        let mut unit = 0usize;
+        let mut inside = 0usize;
+        let mut at = 0usize;
+        while at < chars.len() {
+            let c = chars[at];
+            if !c.is_whitespace() {
+                text.push(c);
+                if c.is_alphanumeric() || c == '\'' || c == '’' {
+                    inside += 1;
+                    let len = line
+                        .units
+                        .get(unit)
+                        .map_or(1, |u| sung(&u.text).chars().count().max(1));
+                    if inside >= len {
+                        unit += 1;
+                        inside = 0;
+                    }
+                }
+                at += 1;
+                continue;
+            }
+            let mut end = at;
+            while end < chars.len() && chars[end].is_whitespace() {
+                end += 1;
+            }
+            let before = text.chars().last();
+            let after = chars.get(end).copied();
+            let chinese = before.is_some_and(is_cjk) && after.is_some_and(is_cjk);
+            let paused = match (unit.checked_sub(1).and_then(|k| line.units.get(k)), line.units.get(unit)) {
+                (Some(last), Some(next)) if inside == 0 => match spans {
+                    Some(spans) => !spans.iter().any(|(from, to)| {
+                        last.start >= *from - 0.02 && last.start < *to && next.start < *to
+                    }),
+                    None => next.start - last.end >= 0.3,
+                },
+                _ => true,
+            };
+            if !chinese || paused {
+                text.push(' ');
+            }
+            at = end;
+        }
+        line.text = text;
+    }
+}
+
 /// The lines as captions: each up a moment before it is sung and a moment
 /// after, where the lines either side leave room, its units its words.
 pub fn segments(lines: Vec<Line>) -> Vec<Segment> {
@@ -845,6 +902,16 @@ mod tests {
         assert!(out[0].end <= out[1].start);
         assert!(out[1].start <= 6.1);
         assert_eq!(out[0].words[0].start, 5.0);
+    }
+
+    #[test]
+    fn a_typed_space_stays_only_where_the_singer_pauses() {
+        let mut units = heard("誰能夠", 10.0, 0.4);
+        units.extend(heard("相擁", 13.0, 0.4));
+        let mut lines = vec![Line { text: "誰 能夠 相擁".into(), units }];
+        // 誰能夠 in one breath, 相擁 after a silence.
+        close_up(&mut lines, Some(&[(10.0, 11.3), (13.0, 14.0)]));
+        assert_eq!(lines[0].text, "誰能夠 相擁");
     }
 
     #[test]
