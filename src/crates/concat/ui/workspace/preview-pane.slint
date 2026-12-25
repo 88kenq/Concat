@@ -26,7 +26,10 @@ export global WatermarkBox {
     in-out property <float> box-top;
     in-out property <float> box-width: 10;
     in-out property <float> box-height: 10;
-    callback changed(key: string, value: float);
+    /// Both of a pair at once: the first change is answered with the box
+    /// as the document has it, which would undo the second on its way.
+    callback moved(left: float, top: float);
+    callback sized(width: float, height: float);
     callback commit();
 }
 
@@ -1308,10 +1311,9 @@ export component PreviewPane inherits Rectangle {
                     mouse-cursor: move;
                     moved => {
                         if (self.pressed) {
-                            WatermarkBox.box-left = Math.clamp(WatermarkBox.box-left + (self.mouse-x - self.pressed-x) / stage.width * 100, 0, 99);
-                            WatermarkBox.box-top = Math.clamp(WatermarkBox.box-top + (self.mouse-y - self.pressed-y) / stage.height * 100, 0, 99);
-                            WatermarkBox.changed("left", WatermarkBox.box-left);
-                            WatermarkBox.changed("top", WatermarkBox.box-top);
+                            WatermarkBox.moved(
+                                Math.clamp(WatermarkBox.box-left + (self.mouse-x - self.pressed-x) / stage.width * 100, 0, 99),
+                                Math.clamp(WatermarkBox.box-top + (self.mouse-y - self.pressed-y) / stage.height * 100, 0, 99));
                         }
                     }
                     pointer-event(event) => {
@@ -1331,10 +1333,9 @@ export component PreviewPane inherits Rectangle {
                         mouse-cursor: nwse-resize;
                         moved => {
                             if (self.pressed) {
-                                WatermarkBox.box-width = Math.clamp(WatermarkBox.box-width + (self.mouse-x - self.pressed-x) / stage.width * 100, 1, 100);
-                                WatermarkBox.box-height = Math.clamp(WatermarkBox.box-height + (self.mouse-y - self.pressed-y) / stage.height * 100, 1, 100);
-                                WatermarkBox.changed("width", WatermarkBox.box-width);
-                                WatermarkBox.changed("height", WatermarkBox.box-height);
+                                WatermarkBox.sized(
+                                    Math.clamp(WatermarkBox.box-width + (self.mouse-x - self.pressed-x) / stage.width * 100, 1, 100),
+                                    Math.clamp(WatermarkBox.box-height + (self.mouse-y - self.pressed-y) / stage.height * 100, 1, 100));
                             }
                         }
                         pointer-event(event) => {

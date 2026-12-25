@@ -186,13 +186,26 @@ pub fn wire_monitor_sound(app: &App) {
     // The Remove Watermark box dragged on the monitor: the same change the
     // inspector's knobs make, through the editor's own callbacks.
     let mark = app.global::<WatermarkBox>();
+    let pair = |app: &App, first: (&str, f32), second: (&str, f32)| {
+        let mark = app.global::<WatermarkBox>();
+        let index = mark.get_index();
+        if index < 0 {
+            return;
+        }
+        let editor = app.global::<Editor>();
+        editor.invoke_chain_set_param(false, index, first.0.into(), first.1);
+        editor.invoke_chain_set_param(false, index, second.0.into(), second.1);
+    };
     let weak = app.as_weak();
-    mark.on_changed(move |key, value| {
+    mark.on_moved(move |left, top| {
         if let Some(app) = weak.upgrade() {
-            let index = app.global::<WatermarkBox>().get_index();
-            if index >= 0 {
-                app.global::<Editor>().invoke_chain_set_param(false, index, key, value);
-            }
+            pair(&app, ("left", left), ("top", top));
+        }
+    });
+    let weak = app.as_weak();
+    mark.on_sized(move |width, height| {
+        if let Some(app) = weak.upgrade() {
+            pair(&app, ("width", width), ("height", height));
         }
     });
     let weak = app.as_weak();
