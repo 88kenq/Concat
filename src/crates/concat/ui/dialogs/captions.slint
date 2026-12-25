@@ -196,6 +196,10 @@ export global KtvBall {
     /// a line of the lyrics a caption, each character timed as it is sung.
     in property <bool> song;
     callback song-toggled(on: bool);
+    /// How large the captions are laid, 0 smallest to 4 largest, 2 the
+    /// style's own size.
+    in property <int> text-size: 2;
+    callback text-size-changed(index: int);
     callback switched(on: bool);
     callback picked-picture(index: int);
     callback choose-own();
@@ -756,6 +760,15 @@ export component CaptionsForm inherits VerticalLayout {
                     options: [I18n.t("ktv.songOff"), I18n.t("ktv.songOn")];
                     current: KtvBall.song ? 1 : 0;
                     changed(index) => { KtvBall.song-toggled(index == 1); }
+                }
+            }
+
+            DialogRow {
+                label: I18n.t("ktv.textSize");
+                SegmentedControl {
+                    options: [I18n.t("ktv.text0"), I18n.t("ktv.text1"), I18n.t("ktv.text2"), I18n.t("ktv.text3"), I18n.t("ktv.text4")];
+                    current: KtvBall.text-size;
+                    changed(index) => { KtvBall.text-size-changed(index); }
                 }
             }
 

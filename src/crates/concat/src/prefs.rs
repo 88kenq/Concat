@@ -1832,6 +1832,9 @@ pub struct KtvBallPref {
     /// Captions are heard as a song's: the singing parted from the music
     /// first, the lyric's lines kept, each character timed as it is sung.
     pub song: bool,
+    /// How large the captions are laid, as a multiple of the style's own
+    /// size.
+    pub text: f64,
 }
 
 impl Default for KtvBallPref {
@@ -1844,6 +1847,7 @@ impl Default for KtvBallPref {
             size: base.size,
             hop: base.hop,
             song: true,
+            text: 1.0,
         }
     }
 }

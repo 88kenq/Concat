@@ -937,6 +937,11 @@ impl CaptionsPane {
         if song && let Command::PlaceCaptions { look, .. } = &mut command {
             look.title.max_width = 0.92;
         }
+        // The size picked in the sheet, over the style's own.
+        let larger = studio.prefs.ktv_ball.as_ref().map_or(1.0, |pref| pref.text);
+        if (larger - 1.0).abs() > 0.01 && let Command::PlaceCaptions { look, .. } = &mut command {
+            look.title.font_size *= larger.clamp(0.5, 2.0);
+        }
         self.open = false;
         self.message.clear();
         log::info!(

@@ -11,6 +11,10 @@ use crate::host::Shell;
 use crate::prefs::KtvBallPref;
 use crate::ui::{App, KtvBall, MonitorSound};
 
+/// How large captions are laid, smallest to largest, as multiples of the
+/// style's own size.
+pub const TEXTS: [f64; 5] = [0.7, 0.85, 1.0, 1.25, 1.5];
+
 /// The sizes the picker offers, small to large, as shares of a word's
 /// height.
 const SIZES: [f64; 3] = [0.32, 0.42, 0.56];
@@ -20,7 +24,7 @@ const HOPS: [f64; 3] = [0.45, 0.8, 1.25];
 /// a word high, and quick to draw.
 const OWN_SIDE: u32 = 512;
 
-fn nearest(value: f64, list: &[f64; 3]) -> i32 {
+fn nearest(value: f64, list: &[f64]) -> i32 {
     list.iter()
         .enumerate()
         .min_by(|a, b| (a.1 - value).abs().total_cmp(&(b.1 - value).abs()))
@@ -76,6 +80,7 @@ pub fn show(app: &App, pref: Option<&KtvBallPref>) {
             .map_or(0, |index| index as i32)
     });
     global.set_song(pref.song);
+    global.set_text_size(nearest(pref.text, &TEXTS));
     global.set_size(nearest(pref.size, &SIZES));
     global.set_hop(nearest(pref.hop, &HOPS));
 }
@@ -143,6 +148,7 @@ pub fn wire(app: &App) {
             }
         });
     });
+    global.on_text_size_changed(|index| change(|pref| pref.text = TEXTS[index.clamp(0, 4) as usize]));
     global.on_size_changed(|index| change(|pref| pref.size = SIZES[index.clamp(0, 2) as usize]));
     global.on_hop_changed(|index| change(|pref| pref.hop = HOPS[index.clamp(0, 2) as usize]));
     global.on_choose_own(|| {
