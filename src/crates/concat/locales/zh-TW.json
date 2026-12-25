@@ -47,6 +47,7 @@
   "ktv.hint": "小物體會跟著歌聲在字上一個一個跳，唱到哪個字就落在哪個字上。可選內建圖案，或用自己的圖片（PNG）。",
   "ktv.ownPicture": "自己的圖片",
   "ktv.size": "圖案大小",
+  "ktv.sizeStep": "縮小／放大",
   "ktv.textSize": "字幕大小",
   "ktv.text0": "特小",
   "ktv.text1": "小",

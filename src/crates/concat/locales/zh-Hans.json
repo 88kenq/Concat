@@ -47,6 +47,7 @@
   "ktv.hint": "小物体会跟着歌声在字上一个一个跳，唱到哪个字就落在哪个字上。可选内置图案，或用自己的图片（PNG）。",
   "ktv.ownPicture": "自己的图片",
   "ktv.size": "图案大小",
+  "ktv.sizeStep": "缩小／放大",
   "ktv.textSize": "字幕大小",
   "ktv.text0": "特小",
   "ktv.text1": "小",

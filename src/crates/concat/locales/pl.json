@@ -47,6 +47,7 @@
   "ktv.hint": "An object hops along the words, landing on each one as it is sung. Pick a picture or use one of your own (PNG).",
   "ktv.ownPicture": "Your own picture",
   "ktv.size": "Size",
+  "ktv.sizeStep": "Smaller / larger",
   "ktv.textSize": "Caption size",
   "ktv.text0": "XS",
   "ktv.text1": "S",

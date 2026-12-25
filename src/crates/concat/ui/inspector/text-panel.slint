@@ -470,10 +470,12 @@ export component TextPanel inherits VerticalLayout {
         // Smaller and larger by a step, a click each: the left arrow and
         // the right.
         Row {
-            label: "";
+            label: I18n.t("ktv.sizeStep");
             label-width: root.label-w;
             IconButton {
-                text: "◀";
+                glyph: Glyph.chevron-left;
+                icon-size: 18px;
+                idle: Theme.fg;
                 label: I18n.t("ktv.smaller");
                 clicked => {
                     root.size = Math.max(0.01, root.size - 0.005);
@@ -482,7 +484,9 @@ export component TextPanel inherits VerticalLayout {
                 }
             }
             IconButton {
-                text: "▶";
+                glyph: Glyph.chevron-right;
+                icon-size: 18px;
+                idle: Theme.fg;
                 label: I18n.t("ktv.larger");
                 clicked => {
                     root.size = Math.min(0.5, root.size + 0.005);
